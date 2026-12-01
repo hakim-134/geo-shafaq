@@ -545,8 +545,36 @@ export interface paths {
          *     city under the country that a region surrounds (Tashkent) in that region, drawn into
          *     the hole the region leaves for it; Uzbekistan alone, all of it (`whole`). The same for
          *     everyone and it never changes, so it is cached a day.
+         *
+         *     KADASTR (decision 0023): a mahalla's id (`mahalla-<ref>`, as a quiz item names it) is
+         *     a slug here too: its district's mahallas, drawn as `/v1/places/{district}/mahallas`
+         *     draws them, with it filled (`kind` `mahalla`, `frame` the district).
          */
         get: operations["getPlaceFace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/places/{slug}/mahallas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * KADASTR: a district's mahallas drawn in one frame (P1111 3.3).
+         * @description KADASTR (decision 0023): the mahalla borders of Tashkent city's twelve old districts
+         *     and of Qibray are the state cadastre's, from the open SOATO set (CC BY 4.0); the game
+         *     credits it wherever they are shown. Only districts that have mahallas answer; any
+         *     other place is 404 (Yangi Toshkent has none yet). The same for everyone and it never
+         *     changes, so it is cached a day.
+         */
+        get: operations["getMahallaMap"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1175,15 +1203,17 @@ export interface components {
             quizzes: components["schemas"]["QuizCard"][];
         };
         QuizCard: {
-            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`. */
+            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mahallas-salar`. */
             id: string;
             /**
-             * @description What it asks, for the game to name it (with `area`'s name).
+             * @description What it asks, for the game to name it (with `area`'s name, or `name`). `mahallas` (KADASTR, decision 0023): a district's mahallas, drawn by `/v1/places/{area}/mahallas`.
              * @enum {string}
              */
-            topic: "regions" | "districts" | "all-districts";
-            /** @description The place whose map it plays on (`uzbekistan` for regions and all-districts, the part for districts); also the quiz's face. */
+            topic: "regions" | "districts" | "all-districts" | "mahallas";
+            /** @description The place whose map it plays on (`uzbekistan` for regions and all-districts, the part for districts, the district for mahallas); also the quiz's face. */
             area: string;
+            /** @description The quiz's own name, when it asks only some of its area's places: "Salar", whose 9 mahallas play on Qibray's map (the owner's home, P1111 3.3). */
+            name?: components["schemas"]["Text"];
             /**
              * @description 2 for all-districts (the part first, then the district inside it).
              * @enum {integer}
@@ -1213,7 +1243,7 @@ export interface components {
             items: components["schemas"]["QuizItem"][];
         };
         QuizItem: {
-            /** @description The place's slug; its shape is in the area's drawing (`/v1/places/{area}/map`), or for two steps in its part's. */
+            /** @description The place's slug; its shape is in the area's drawing (`/v1/places/{area}/map`), or for two steps in its part's. A mahalla's id (`mahalla-<ref>`, KADASTR) is drawn in `/v1/places/{area}/mahallas`. */
             id: string;
             name: components["schemas"]["Text"];
             /** @description Two steps only. The part of the country it lies in (its shape on the country's drawing); the item is drawn in `/v1/places/{part}/map`. */
@@ -1657,6 +1687,49 @@ export interface components {
             name?: components["schemas"]["Text"];
         };
         /**
+         * @description KADASTR (decision 0023): a district's mahallas in one frame (Web Mercator, the longer
+         *     side 1000, y down, as `PlaceMap`), simplified together so neighbours share one border.
+         *     The frame holds the district as its parent's drawing draws it and every one of its
+         *     mahallas (two on the city's edge stick out a little).
+         */
+        MahallaMap: {
+            /**
+             * @description The district.
+             * @example yunusobod-tumani
+             */
+            slug: string;
+            /** Format: double */
+            width: number;
+            /** Format: double */
+            height: number;
+            /** @description Where this frame lies in the drawing of the district's parent, in that drawing's units, so the game lays the mahallas exactly over the parent's parts. The parent's drawing is `/v1/places/{parent}/map`; for a district of Toshkent viloyati it is the region with Tashkent city drawn into its hole, as the city's face draws it. */
+            at: components["schemas"]["Frame"];
+            /** @description Biggest first. */
+            shapes: components["schemas"]["MahallaShape"][];
+        };
+        MahallaShape: {
+            /**
+             * @description The mahalla's id, `mahalla-<ref>` (`ref`: the source's own id, SOATO's for now): the quiz item's id, and its face's slug.
+             * @example mahalla-2611012
+             */
+            slug: string;
+            /** @description The SVG path. */
+            d: string;
+            label: components["schemas"]["PlaceMapPoint"];
+            /** @description "Abay mahallasi", "махалля Абай", "Abay mahalla". */
+            name: components["schemas"]["Text"];
+        };
+        Frame: {
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
+            /** Format: double */
+            w: number;
+            /** Format: double */
+            h: number;
+        };
+        /**
          * @description A place's face: the parts of `frame` drawn in one frame (Web Mercator, the longer side
          *     1000, y down, as `PlaceMap`), with the place filled: the shape whose `slug` is the
          *     place's, or every shape when `whole`.
@@ -1664,8 +1737,11 @@ export interface components {
         PlaceFace: {
             /** @example jondor-tumani */
             slug: string;
-            /** @enum {string} */
-            kind: "country" | "region" | "district" | "city";
+            /**
+             * @description `mahalla`: KADASTR (decision 0023), a mahalla in its district.
+             * @enum {string}
+             */
+            kind: "country" | "region" | "district" | "city" | "mahalla";
             name: components["schemas"]["Text"];
             /** @description The place whose parts are drawn: the parent (Buxoro viloyati round Jondor), the region round a city under the country (Toshkent viloyati round Tashkent), the place itself when `whole`. */
             frame: components["schemas"]["PlaceRef"];
@@ -2840,6 +2916,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlaceFace"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getMahallaMap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The drawing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MahallaMap"];
                 };
             };
             404: components["responses"]["Error"];

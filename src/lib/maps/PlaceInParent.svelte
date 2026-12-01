@@ -29,6 +29,18 @@
 		return got;
 	}
 
+	// KADASTR: the atlas and result picture share the district's cached mahalla drawing.
+	const mahallas = new Map<string, Promise<Schemas['MahallaMap']>>();
+	export function mahallaDrawing(slug: string) {
+		let got = mahallas.get(slug);
+		if (!got) {
+			got = call(api().GET('/v1/places/{slug}/mahallas', { params: { path: { slug } } }));
+			got.catch(() => mahallas.delete(slug));
+			mahallas.set(slug, got);
+		}
+		return got;
+	}
+
 	/** A place's face: its parent's parts in one frame, and which one is the place. Kept. */
 	export function placeFace(slug: string): Promise<Face> {
 		let got = faces.get(slug);
@@ -114,6 +126,7 @@
 	let {
 		place,
 		parent,
+		mahallaMap = false, // KADASTR: draw the district’s mahallas on a result.
 		fill = [],
 		whole = false,
 		marks = [],
@@ -126,6 +139,7 @@
 	}: {
 		place?: string;
 		parent?: string;
+		mahallaMap?: boolean; // KADASTR: mahalla result map.
 		fill?: string[];
 		whole?: boolean;
 		marks?: string[];
@@ -155,7 +169,10 @@
 		const lit = fillKey ? fillKey.split(',') : [];
 		const all = whole;
 		const cut = trim;
-		const now = () => slug === place && from === parent && key === markKey;
+		// KADASTR: the same parent can have two different drawings.
+		const useMahallas = mahallaMap;
+		const now = () =>
+			slug === place && from === parent && key === markKey && useMahallas === mahallaMap;
 		if (slug) {
 			placeFace(slug).then(
 				(f) => {
@@ -174,7 +191,11 @@
 				}
 			);
 		} else if (from) {
-			placeDrawing(from, key ? key.split(',') : []).then(
+			// KADASTR: the cadastre drawing has the same paths and no point marks.
+			const request = useMahallas
+				? mahallaDrawing(from).then((d) => ({ ...d, marks: [] }))
+				: placeDrawing(from, key ? key.split(',') : []);
+			request.then(
 				(d) => {
 					if (now()) shown = { drawing: cut ? trimmed(d) : d, lit, whole: all };
 				},

@@ -35,7 +35,7 @@ const { values: args } = parseArgs({
 		url: { type: 'string', default: 'http://localhost:8130' },
 		out: { type: 'string', default: 'scripts/playtest/out' },
 		views: { type: 'string', default: 'phone-light,phone-dark,laptop,laptop-dark' },
-		only: { type: 'string', default: 'solo,room,places,challenge,missed,shop,learn' },
+		only: { type: 'string', default: 'solo,room,places,challenge,missed,shop,learn,mahallas' },
 		chrome: { type: 'string', default: process.env.CHROME ?? '/usr/bin/google-chrome' }
 	}
 });
@@ -1666,7 +1666,159 @@ async function learn(browser: Browser, view: View, dir: string) {
 	await ru.page.browserContext().close();
 }
 
-const JOURNEYS = { solo, room, places, challenge, missed, shop, s6, learn } as const;
+// KADASTR: the mahalla borders (P1111 3.3, decision 0023): Yunusobod, Qibray and Salar, the credit.
+async function mahallas(browser: Browser, view: View, dir: string) {
+	const p = new Player(view, 'mahallas', dir);
+	await p.open(browser);
+	p.begin();
+	const shot = (name: string) => p.shot('mahallas', name);
+	const button = async (text: RegExp) => p.tap(await p.findText(text));
+	const fail = (why: string) => {
+		throw new Error(why);
+	};
+	const tile = (slug: string) => tapTile(p, slug);
+	async function pick(slug: string) {
+		for (let i = 0; i < 5; i++) {
+			await tile(slug);
+			await sleep(450);
+			if (await p.page.$(`path[data-x].selected[data-slug="${slug}"]`)) return;
+		}
+		fail('could not pick ' + slug);
+	}
+	const asked = async () =>
+		(await p.find('.pill[data-item]')).evaluate((el) => el.getAttribute('data-item')!);
+	// every answer right, but the first one wrong on purpose when asked to
+	async function findAll(size: number, wrongFirst: boolean, wrongShot = '') {
+		const attempts = size + Number(wrongFirst);
+		for (let index = 0; index < attempts; index++) {
+			await p.find(`[data-question="${index + 1}"]`);
+			if (index === 0) await sleep(500);
+			const target = await asked();
+			if (index === 0 && wrongFirst) {
+				const other = await p.page.$eval(`path[data-x]:not([data-slug="${target}"])`, (el) =>
+					el.getAttribute('data-slug')!
+				);
+				for (let attempt = 0; attempt < 5; attempt++) {
+					await tapTile(p, other, true);
+					if (await p.page.$('.caption')) break;
+					await sleep(300);
+				}
+				await p.find('.caption');
+				await sleep(700);
+				await shot(wrongShot);
+				await button(/^davom etish$/i);
+			} else {
+				await pick(target);
+				await button(/^tasdiqlash$/i);
+			}
+		}
+	}
+	const creditSeen = async (why: string) => {
+		const a = await p.page.$('a[href*="github.com/pdlpad/SOATO"]');
+		if (!a) return fail('no SOATO credit link on the map ' + why);
+		if (!(await a.isIntersectingViewport())) fail('the SOATO credit is off screen ' + why);
+	};
+	const mahallaTiles = () => p.page.$$eval('path[data-x][data-slug^="mahalla-"]', (e) => e.length);
+
+	await p.go('/learn');
+	await p.find('a[href*="uz-regions?"]');
+	await sleep(400);
+	await tile('toshkent-viloyati');
+	await p.find('a[href*="uz-toshkent-viloyati?"]');
+	await tile('toshkent');
+	await p.find('a[href*="uz-toshkent?"]');
+	await sleep(600);
+	await shot('city');
+	await tile('yangi-toshkent-tumani');
+	await p.page.waitForFunction(() => /tez orada/i.test(document.querySelector('.caption')?.textContent ?? ''), {
+		timeout: 5000
+	});
+	await sleep(300);
+	await shot('yangi-toshkent-soon');
+	await tile('yunusobod-tumani');
+	await p.find('a[href*="mahallas-yunusobod-tumani?"]');
+	await sleep(900);
+	const n = await mahallaTiles();
+	if (n !== 64) fail(`Yunusobod draws ${n} mahalla tiles, not 64`);
+	await creditSeen('inside Yunusobod');
+	await shot('yunusobod');
+	// the corner square goes up to the city
+	await p.tap(await p.find('.atlas .back'));
+	await p.find('a[href*="uz-toshkent?"]');
+	await sleep(400);
+	await tile('yunusobod-tumani');
+	await p.find('a[href*="mahallas-yunusobod-tumani?"]');
+
+	await p.go('/learn/mahallas-yunusobod-tumani?mode=learn&kind=find&size=5');
+	await p.find('[data-question="1"]');
+	await creditSeen('in the quiz');
+	await findAll(5, true, 'yunusobod-wrong');
+	await p.find('[data-result]');
+	await sleep(700);
+	if (!(await p.page.$('[data-result] .mini svg path'))) fail('no small map on the end screen');
+	const blank = await p.page.$$eval(
+		'.misses div',
+		(rows) => rows.filter((r) => !r.querySelector('svg path')).length
+	);
+	if (blank) fail(`${blank} missed row(s) without a face`);
+	await shot('yunusobod-end');
+
+	await p.go('/learn/mahallas-yunusobod-tumani?mode=test&kind=name&size=5');
+	for (let i = 1; i <= 5; i++) {
+		await p.find(`[data-question="${i}"]`);
+		const name = await asked();
+		await p.find(`[data-choice="${name}"]`);
+		if (i === 1) {
+			await sleep(400);
+			await shot('yunusobod-name');
+		}
+		await p.tap(await p.find(`[data-choice="${name}"]`));
+	}
+	await p.find('[data-result]');
+	await sleep(700);
+	await shot('yunusobod-test');
+
+	await p.go('/learn?at=toshkent-viloyati');
+	await p.find('a[href*="uz-toshkent-viloyati?"]');
+	await sleep(500);
+	await tile('qibray-tumani');
+	await p.find('a[href*="mahallas-qibray-tumani?"]');
+	await sleep(800);
+	await creditSeen('inside Qibray');
+	await shot('qibray');
+	await button(/^salar$/i);
+	await p.find('a[href*="mahallas-salar?"]');
+	await sleep(500);
+	await shot('qibray-salar');
+
+	await p.go('/learn/mahallas-salar?mode=learn&kind=find&size=9');
+	await p.find('[data-question="1"]');
+	await sleep(900);
+	await shot('salar-question');
+	await findAll(9, false);
+	await p.find('[data-result]');
+	await sleep(700);
+	await shot('salar-end');
+	await p.go('/learn?at=qibray-tumani');
+	await p.find('a[href*="mahallas-"]');
+	await sleep(900);
+	await shot('salar-known');
+	await p.tap(await p.find('.atlas .back'));
+	await p.find('a[href*="uz-toshkent-viloyati?"]');
+	await p.page.browserContext().close();
+
+	const ru = new Player(view, 'mahallas', dir);
+	ru.n = p.n;
+	await ru.open(browser, { sg_lang: 'ru' });
+	await ru.go('/learn?at=yunusobod-tumani');
+	await ru.find('a[href*="mahallas-yunusobod-tumani?"]');
+	await sleep(900);
+	await ru.shot('mahallas', 'yunusobod-ru');
+	await ru.page.browserContext().close();
+}
+
+// KADASTR: the mahallas journey draws the cadastre's borders.
+const JOURNEYS = { solo, room, places, challenge, missed, shop, s6, learn, mahallas } as const;
 
 // Every journey makes new guests, and the API allows 30 an hour per address: a full run makes
 // more. On this laptop the limit is cleared first (Redis database 1, local.md §3).

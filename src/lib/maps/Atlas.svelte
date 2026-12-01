@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import PlaceInParent, { pieces, points } from '#lib/maps/PlaceInParent.svelte';
+	import MahallaCredit from './MahallaCredit.svelte'; // KADASTR: map attribution.
 	import { COUNTRY } from '#lib/maps/picks.js';
 	import { shortName } from '#lib/maps/progress.js';
 	import { t, tx } from '#lib/i18n/index.svelte.js';
@@ -12,6 +13,8 @@
 	let {
 		area,
 		browse = false,
+		enter = [], // KADASTR: districts with a mahalla quiz on Learn.
+		focus, // KADASTR: a mahalla card's own places, on Learn and in its quiz.
 		onpick,
 		onnavigate,
 		onanswer,
@@ -31,6 +34,8 @@
 	}: {
 		area: Area;
 		browse?: boolean;
+		enter?: string[]; // KADASTR: browse destinations.
+		focus?: string[]; // KADASTR: the camera and the tiles of a mahalla card.
 		onpick?: (slug: string) => void;
 		onnavigate?: (slug: string) => void;
 		onanswer?: (slug: string) => void;
@@ -54,6 +59,7 @@
 	type Rect = Point & { w: number; h: number };
 	const uid = $props.id();
 	const TOP = 68; // the pill over a quiz map
+	const head = $derived(TOP + (area.credit ? 18 : 0)); // KADASTR: the source under the pill.
 	let width = $state(0),
 		height = $state(0);
 	let svg: SVGSVGElement;
@@ -68,8 +74,17 @@
 	const cameraAt = $derived(`translate(${camera.x} ${camera.y}) scale(${camera.k})`);
 	const sx = $derived(box.w / area.drawing.width),
 		sy = $derived(box.h / area.drawing.height);
+	// KADASTR: a set inside a district (Salar in Qibray) keeps only its own mahallas as tiles;
+	// the district's others lie under them as ground, as the neighbours round a district do.
+	const own = $derived.by(() => {
+		const kept = focus ? area.drawing.shapes.filter((s) => focus.includes(s.slug)) : [];
+		return kept.length ? kept : area.drawing.shapes;
+	});
+	const ground = $derived(
+		own === area.drawing.shapes ? [] : area.drawing.shapes.filter((s) => !own.includes(s))
+	); // KADASTR: the rest of the district.
 	const tiles = $derived(
-		area.drawing.shapes.map((shape) => {
+		own.map((shape) => {
 			// Measure the main piece for crowding and camera focus.
 			const b = pieces(shape.d)
 				.map(bounds)
@@ -83,12 +98,28 @@
 			};
 		})
 	);
+	// KADASTR: rest on all the card's mahallas, even when a level asks only a few.
+	function union(rects: Rect[]): Rect {
+		const x = Math.min(...rects.map((r) => r.x)),
+			y = Math.min(...rects.map((r) => r.y));
+		return {
+			x,
+			y,
+			w: Math.max(...rects.map((r) => r.x + r.w)) - x,
+			h: Math.max(...rects.map((r) => r.y + r.h)) - y
+		};
+	}
+	const rest = $derived(focus ? union(tiles.map((t) => t.main)) : box);
 	const home = $derived.by(() => {
-		const top = browse ? 12 : TOP,
-			bottom = browse ? 12 : foot;
+		const top = browse ? 12 : head,
+			bottom = browse ? 12 + (area.credit ? 18 : 0) : foot; // KADASTR: the source on Learn.
 		const h = Math.max(32, height - top - bottom);
-		const k = Math.min(Math.max(32, width - 28) / box.w, h / box.h);
-		return { k, x: width / 2 - (box.x + box.w / 2) * k, y: top + h / 2 - (box.y + box.h / 2) * k };
+		const k = Math.min(Math.max(32, width - 28) / rest.w, h / rest.h);
+		return {
+			k,
+			x: width / 2 - (rest.x + rest.w / 2) * k,
+			y: top + h / 2 - (rest.y + rest.h / 2) * k
+		};
 	});
 	function move(to: Camera, animate: boolean) {
 		cancelAnimationFrame(frame);
@@ -128,24 +159,20 @@
 				// the real place, big enough to see, and the missed one beside it, both in view
 				const shown = (t: typeof tile) => {
 					const r = onScreen(t.main);
-					return r.x >= 12 && r.x + r.w <= width - 12 && r.y >= TOP && r.y + r.h <= height - foot;
+					return r.x >= 12 && r.x + r.w <= width - 12 && r.y >= head && r.y + r.h <= height - foot;
 				};
 				if (shown(tile) && (!missed || shown(missed)) && tile.span * camera.k >= 48) return;
-				const both = [tile.main, ...(missed ? [missed.main] : [])];
-				const left = Math.min(...both.map((r) => r.x)),
-					top = Math.min(...both.map((r) => r.y)),
-					right = Math.max(...both.map((r) => r.x + r.w)),
-					bottom = Math.max(...both.map((r) => r.y + r.h));
+				const both = union([tile.main, ...(missed ? [missed.main] : [])]);
 				const fit = Math.min(
-					(width - 56) / Math.max(right - left, 0.01),
-					(height - foot - TOP - 56) / Math.max(bottom - top, 0.01)
+					(width - 56) / Math.max(both.w, 0.01),
+					(height - foot - head - 56) / Math.max(both.h, 0.01)
 				);
 				const k = Math.max(home.k, Math.min(home.k * 12, fit, 64 / Math.max(tile.span, 0.01)));
 				move(
 					{
 						k,
-						x: width / 2 - ((left + right) / 2) * k,
-						y: (height - foot + TOP) / 2 - ((top + bottom) / 2) * k
+						x: width / 2 - (both.x + both.w / 2) * k,
+						y: (height - foot + head) / 2 - (both.y + both.h / 2) * k
 					},
 					true
 				);
@@ -197,9 +224,7 @@
 		return hit;
 	}
 	const rings = $derived(
-		browse && inside
-			? Object.fromEntries(area.drawing.shapes.map((s) => [s.slug, pieces(s.d).map(points)]))
-			: {}
+		browse && inside ? Object.fromEntries(own.map((s) => [s.slug, pieces(s.d).map(points)])) : {}
 	);
 	// Measured once for the map at rest (the browse map only ever rests at home), kept in the
 	// map's own units, so a glide moves them with the shapes. A name lies whole inside its own
@@ -273,7 +298,7 @@
 		const w = captionWidth,
 			h = captionHeight,
 			gap = 8;
-		const upper = browse ? 12 : TOP + 4,
+		const upper = browse ? 12 : head + 4,
 			lower = height - (browse ? 12 : Math.max(12, foot));
 		const x = Math.min(width - 12 - w / 2, Math.max(12 + w / 2, (left + right) / 2));
 		const above = top - gap - h / 2,
@@ -321,7 +346,7 @@
 		const k = Math.min(home.k * 24, camera.k * 3);
 		if (k <= camera.k * 1.01) return false;
 		const at = { x: (p.x - camera.x) / camera.k, y: (p.y - camera.y) / camera.k };
-		move({ k, x: width / 2 - at.x * k, y: (TOP + height - foot) / 2 - at.y * k }, true);
+		move({ k, x: width / 2 - at.x * k, y: (head + height - foot) / 2 - at.y * k }, true);
 		return true;
 	}
 
@@ -375,6 +400,8 @@
 	function activate(slug: string) {
 		if (onnavigate && area.slug === COUNTRY) onnavigate(slug === CITY ? REGION : slug);
 		else if (onnavigate && area.slug === REGION && slug === CITY) onnavigate(CITY);
+		else if (browse && onnavigate && enter.includes(slug))
+			onnavigate(slug); // KADASTR: Learn only.
 		else onpick?.(slug);
 	}
 	let lastTap: { slug: string; time: number } | undefined;
@@ -482,6 +509,10 @@
 				<g transform="{cameraAt} {area.surroundAt}">
 					{#each area.surround as s (s.slug)}<path d={s.d} />{/each}
 				</g>
+				<!-- KADASTR: the district's mahallas outside the card's set: ground, never a tile. -->
+				{#if ground.length}<g transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})">
+						{#each ground as s (s.slug)}<path d={s.d} />{/each}
+					</g>{/if}
 			</g>
 		{/if}
 		<g transform={cameraAt}>
@@ -540,20 +571,29 @@
 			style:left="{bubble?.x ?? 0}px"
 			style:top="{bubble?.y ?? 0}px">{caption}</span
 		>{/if}
+	<!-- KADASTR: a district’s up destination is its parent. -->
 	{#if inside && onnavigate}<button
 			class="btn back"
 			aria-label={t('zoomOut')}
-			onclick={() => onnavigate?.(area.slug === CITY ? REGION : COUNTRY)}
-			><PlaceInParent place={area.slug} on="panel" /></button
+			onclick={() => onnavigate?.(area.up)}><PlaceInParent place={area.slug} on="panel" /></button
 		>{/if}
 	{#if !browse && zoomed}<button
 			class="cap zoom"
 			aria-label={t('zoomOut')}
 			onclick={() => move(home, true)}>−</button
 		>{/if}
+	<!-- KADASTR: the source at the tab map's corner; a quiz shows it under its question. -->
+	{#if area.credit && browse}<div class="credit"><MahallaCredit /></div>{/if}
 </div>
 
 <style>
+	/* KADASTR: the SOATO line at the map's lower right, clear of its edges. */
+	.credit {
+		position: absolute;
+		right: 8px;
+		bottom: 8px;
+		line-height: 1;
+	}
 	.map {
 		width: 100%;
 		height: 100%;

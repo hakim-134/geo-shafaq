@@ -11,7 +11,8 @@
 	import Atlas from '#lib/maps/Atlas.svelte';
 	import { getQuiz } from '#lib/learn/save.js';
 	import { shades, bestScore } from '#lib/learn/progress.js';
-	import { loadArea, type Area } from '#lib/maps/area.js';
+	import { shortName } from '#lib/maps/progress.js'; // KADASTR: compact quiz titles.
+	import { CITY, loadArea, type Area } from '#lib/maps/area.js';
 
 	let topic = $state(load('learn_topic', 'regions') === 'districts' ? 'districts' : 'regions');
 	let kind = $state(load('learn_kind', 'find') === 'name' ? 'name' : 'find');
@@ -26,8 +27,20 @@
 		timer: ReturnType<typeof setTimeout>;
 	onDestroy(() => clearTimeout(timer));
 	const at = $derived(page.url.searchParams.get('at'));
+	// KADASTR: cards describe both the districts that open and the sets inside them.
+	let mahallaChoice = $state(load('learn_mahalla_quiz', ''));
+	const mahallaCards = $derived(catalog.filter((c) => c.topic === 'mahallas'));
+	const enter = $derived(mahallaCards.map((c) => c.area));
+	const sets = $derived(
+		mahallaCards.filter((c) => c.area === at).sort((a, b) => Number(!!a.name) - Number(!!b.name))
+	);
+	// KADASTR: Russian names a district in full where its short name is an adjective.
+	const setName = (c: Schemas['QuizCard'], a: Area, key: 'mahallaSet' | 'quizMahallas') =>
+		t(key, { place: tx(c.name) || shortName(tx(a.name)), full: tx(c.name) || tx(a.name) });
 	const card = $derived(
-		catalog.find((c) => c.area === at && c.topic === 'districts') ??
+		sets.find((c) => c.id === mahallaChoice) ??
+			sets[0] ??
+			catalog.find((c) => c.area === at && c.topic === 'districts') ??
 			catalog.find((c) => c.id === 'uz-' + topic)
 	);
 	$effect(() => {
@@ -59,7 +72,8 @@
 		let live = true;
 		failed = false;
 		peek = '';
-		Promise.all([loadArea(c.area, true), getQuiz(c.id)]).then(
+		// KADASTR: only mahalla cards use the cadastre drawing.
+		Promise.all([loadArea(c.area, true, { mahallas: c.topic === 'mahallas' }), getQuiz(c.id)]).then(
 			([a, q]) => {
 				if (live) {
 					area = a;
@@ -75,6 +89,8 @@
 			live = false;
 		};
 	});
+	// KADASTR: a mahalla card's map rests on its own mahallas; the district's others are ground.
+	const focus = $derived(quiz?.card.topic === 'mahallas' ? quiz.items.map((i) => i.id) : undefined);
 	const best = $derived(quiz?.card.bests.find((b) => b.size === size));
 	const step = $derived(quiz ? quiz.card.levels.indexOf(size) : -1);
 	const stepKnown = $derived(!!quiz && quiz.items.slice(0, size).every((i) => i.known));
@@ -89,6 +105,12 @@
 		peek = slug;
 		timer = setTimeout(() => (peek = ''), 2000);
 	}
+	// KADASTR: a city district still awaiting borders shows its usual name bubble with the notice.
+	const caption = $derived(
+		area?.slug === CITY && peek && !enter.includes(peek)
+			? t('mahallasSoon', { place: tx(area.names[peek]) })
+			: tx(area?.names[peek])
+	);
 	const url = (mode: string) => `/learn/${quiz?.card.id}?mode=${mode}&kind=${kind}&size=${size}`;
 </script>
 
@@ -97,14 +119,17 @@
 	<GameBar />
 	<main class="picker-layout">
 		<div class="atlas">
+			<!-- KADASTR: enter only districts with mahalla cards; a mahalla card focuses its own. -->
 			{#if area}<Atlas
 					{area}
+					{enter}
+					{focus}
 					browse
 					onpick={quiz ? tap : undefined}
 					onnavigate={quiz ? explore : undefined}
 					colors={quiz ? shades(quiz.items, quiz.card.steps === 2) : {}}
 					selected={peek}
-					caption={tx(area.names[peek])}
+					{caption}
 				/>{/if}
 		</div>
 		<div class="side">
@@ -126,13 +151,29 @@
 									}}>{t(v === 'regions' ? 'quizRegions' : 'quizAll')}</button
 								>{/each}
 						</div>
+					{:else if quiz.card.topic === 'mahallas'}
+						<!-- KADASTR: district and named subset share a map, each with its own quiz. -->
+						{#if sets.length > 1}
+							<div class="segmented">
+								{#each sets as c (c.id)}
+									<button
+										aria-pressed={quiz.card.id === c.id}
+										onclick={() => {
+											mahallaChoice = c.id;
+											save('learn_mahalla_quiz', c.id);
+										}}>{setName(c, area, 'mahallaSet')}</button
+									>
+								{/each}
+							</div>
+						{/if}
+						<h1 class="d">{setName(quiz.card, area, 'quizMahallas')}</h1>
 					{:else}<h1 class="d">{t('quizDistricts', { place: tx(area.name) })}</h1>{/if}
 					<p>
 						{t('quizKnown', {
 							n: quiz.card.known,
 							m: quiz.card.count
-						})}{#if quiz.card.known === quiz.card.count}
-							<small>· {t('quizAllKnown')}</small>{/if}
+						})}{#if quiz.card.known === quiz.card.count}{' '}<small>· {t('quizAllKnown')}</small
+							>{/if}
 					</p>
 					<progress
 						aria-label={t('quizKnown', { n: quiz.card.known, m: quiz.card.count })}

@@ -12,7 +12,11 @@
 	const kind = $derived(page.url.searchParams.get('kind') === 'name' ? 'name' : 'find');
 	async function load(slug: string) {
 		const quiz = await getQuiz(slug);
-		return { quiz, base: await loadArea(quiz.card.area) };
+		// KADASTR: mahalla quizzes use the district's cadastre map.
+		return {
+			quiz,
+			base: await loadArea(quiz.card.area, false, { mahallas: quiz.card.topic === 'mahallas' })
+		};
 	}
 	const request = $derived.by(() => {
 		void run;

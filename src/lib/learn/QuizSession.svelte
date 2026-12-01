@@ -20,6 +20,7 @@
 	import { bestScore, shades } from './progress.js';
 	import { loadArea, type Area } from '#lib/maps/area.js';
 	import { saveAnswer } from './save.js';
+	import MahallaCredit from '#lib/maps/MahallaCredit.svelte'; // KADASTR: result attribution.
 	import Atlas from '#lib/maps/Atlas.svelte';
 
 	let {
@@ -41,6 +42,8 @@
 		quiz.card.levels.includes(size) ? size : quiz.card.levels[quiz.card.level]
 	);
 	const two = $derived(quiz.card.steps === 2);
+	// KADASTR: frame every item in the quiz, independent of the current level.
+	const focus = $derived(quiz.card.topic === 'mahallas' ? quiz.items.map((i) => i.id) : undefined);
 	const limit = $derived((kind === 'name' ? 10 : two ? 25 : 15) * 1000);
 	const back = $derived('/learn?at=' + encodeURIComponent(base.slug));
 	const lookup = $derived(Object.fromEntries(quiz.items.map((i) => [i.id, i])));
@@ -79,6 +82,7 @@
 			: {}
 	);
 	const correction = $derived(phase === 'partMiss' || phase === 'wrong');
+	const playing = $derived(!!item && phase !== 'cheer' && phase !== 'loading' && phase !== 'error');
 	const low = $derived(mode === 'test' && phase === 'ask' && remaining < 5000);
 	const allKnown = $derived(items.every((i) => i.known));
 	const previous = $derived(quiz.card.bests.find((b) => b.size === levelSize));
@@ -151,7 +155,8 @@
 				kind === 'name'
 					? shuffled(
 							neighbours(
-								district.drawing.shapes,
+								// KADASTR: a set's own mahallas only, the tiles on its map.
+								district.drawing.shapes.filter((s) => !focus || focus.includes(s.slug)),
 								asked.id,
 								choiceCount(session.attempts, levelSize)
 							)
@@ -248,7 +253,13 @@
 
 {#if phase === 'end'}
 	<main class="result" data-result>
-		<div class="mini"><PlaceInParent parent={base.slug} shades={shades(items, two)} /></div>
+		<!-- KADASTR: attribute the result map directly below its borders. -->
+		<div>
+			<div class="mini">
+				<PlaceInParent parent={base.slug} mahallaMap={base.credit} shades={shades(items, two)} />
+			</div>
+			{#if base.credit}<MahallaCredit />{/if}
+		</div>
 		<section class="panel summary">
 			{#if mode === 'learn'}<h1 class="d">{t('quizKnown', { n: known, m: quiz.card.count })}</h1>
 			{:else}<h1 class="d">{session.rights} / {levelSize}</h1>
@@ -287,8 +298,10 @@
 	</main>
 {:else}
 	<main class="play">
+		<!-- KADASTR: the quiz supplies its full set: the camera's focus and the only tiles. -->
 		<Atlas
 			{area}
+			{focus}
 			colors={phase === 'cheer' ? shades(items, two) : gold}
 			asked={kind === 'name' && phase === 'ask' ? target : ''}
 			onanswer={kind === 'find' && phase === 'ask' ? submit : undefined}
@@ -305,19 +318,26 @@
 		/>
 		<div class="danger" class:on={low} aria-hidden="true"></div>
 		<a class="cap exit" href={back} aria-label={t('close')}>×</a>
-		{#if phase === 'cheer'}<!-- the map speaks for itself -->
-		{:else if item && phase !== 'loading' && phase !== 'error'}
-			<div
-				class="cap pill"
-				data-item={item.id}
-				data-part={item.part}
-				data-question={question}
-				aria-live="polite"
-			>
-				<b use:fitWords={prompt}>{prompt}</b>
-				{#if two && kind === 'find'}<small>{t(partStep ? 'quizFirst' : 'quizThen')}</small>{/if}
-				{#if mode === 'test'}<i class:low style:width="{(remaining / limit) * 100}%"></i>{/if}
-			</div>
+		<div class="head">
+			{#if playing && item}<div
+					class="cap pill"
+					data-item={item.id}
+					data-part={item.part}
+					data-question={question}
+					aria-live="polite"
+				>
+					<b use:fitWords={prompt}>{prompt}</b>
+					{#if two && kind === 'find'}<small>{t(partStep ? 'quizFirst' : 'quizThen')}</small>{/if}
+					{#if mode === 'test'}<i class:low style:width="{(remaining / limit) * 100}%"></i>{/if}
+				</div>
+			{:else if phase !== 'cheer'}<div class="cap pill">
+					{phase === 'error' ? t('err_network') : t('waitABit')}
+					{#if phase === 'error'}<button class="chip" onclick={next}>{t('retry')}</button>{/if}
+				</div>{/if}<!-- in the cheer the map speaks for itself -->
+			<!-- KADASTR: the borders' source, quiet under the question, far from every key. -->
+			{#if base.credit}<MahallaCredit />{/if}
+		</div>
+		{#if playing}
 			{#if mode === 'test'}<span class="cap score">✓ {session.rights}</span>{/if}
 			<span class="cap count">{count} / {levelSize}</span>
 			<div class="controls" class:naming={kind === 'name'}>
@@ -342,10 +362,7 @@
 						onclick={() => (partStep ? enterDistrict() : next())}>{t('quizContinue')}</button
 					>{/if}
 			</div>
-		{:else}<div class="cap pill">
-				{phase === 'error' ? t('err_network') : t('waitABit')}
-				{#if phase === 'error'}<button class="chip" onclick={next}>{t('retry')}</button>{/if}
-			</div>{/if}
+		{/if}
 	</main>
 {/if}
 
@@ -356,7 +373,7 @@
 		width: 100%;
 		overflow: hidden;
 	}
-	.pill,
+	.head,
 	.exit,
 	.count,
 	.score,
@@ -366,16 +383,28 @@
 	.cap {
 		border-radius: 999px;
 	}
-	.pill,
+	.head,
 	.exit,
 	.score {
 		top: max(12px, env(safe-area-inset-top));
 	}
+	/* the question at the top, between the way out and the score; under it a quiet line
+	   (KADASTR: the source of the mahalla borders) */
+	.head {
+		left: 12px;
+		right: 12px;
+		display: grid;
+		justify-items: center;
+		gap: 6px;
+		pointer-events: none;
+	}
+	.head > :global(*) {
+		pointer-events: auto;
+	}
 	.pill {
-		left: 50%;
-		transform: translateX(-50%);
+		position: relative;
 		width: max-content;
-		max-width: calc(100% - 128px);
+		max-width: calc(100% - 104px);
 		text-align: center;
 		display: grid;
 		gap: 2px;
