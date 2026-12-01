@@ -1,0 +1,538 @@
+<script lang="ts">
+	import { onMount, onDestroy, untrack } from 'svelte';
+	import type { Schemas } from '#lib/api/client.js';
+	import { t, tx } from '#lib/i18n/index.svelte.js';
+	import { fitWords } from '#lib/fit.js';
+	import { fmtClock } from '#lib/format.js';
+	import { unlockAudio, sfx5k, sfxFanfare, sfxLearned } from '#lib/sfx.svelte.js';
+	import { showToast } from '#lib/toast.svelte.js';
+	import { COUNTRY } from '#lib/maps/picks.js';
+	import PlaceInParent, { placeFace } from '#lib/maps/PlaceInParent.svelte';
+	import {
+		startSession,
+		answer,
+		neighbours,
+		choiceCount,
+		shuffled,
+		type Mode,
+		type Kind
+	} from './engine.js';
+	import { bestScore, shades } from './progress.js';
+	import { loadArea, type Area } from '#lib/maps/area.js';
+	import { saveAnswer } from './save.js';
+	import Atlas from '#lib/maps/Atlas.svelte';
+
+	let {
+		quiz,
+		base,
+		mode,
+		kind,
+		size,
+		onrestart
+	}: {
+		quiz: Schemas['Quiz'];
+		base: Area;
+		mode: Mode;
+		kind: Kind;
+		size: number;
+		onrestart: (mode: Mode, size: number) => void;
+	} = $props();
+	const levelSize = $derived(
+		quiz.card.levels.includes(size) ? size : quiz.card.levels[quiz.card.level]
+	);
+	const two = $derived(quiz.card.steps === 2);
+	const limit = $derived((kind === 'name' ? 10 : two ? 25 : 15) * 1000);
+	const back = $derived('/learn?at=' + encodeURIComponent(base.slug));
+	const lookup = $derived(Object.fromEntries(quiz.items.map((i) => [i.id, i])));
+	let session = $state.raw(untrack(() => startSession(quiz.items, levelSize, mode)));
+	let items = $state.raw(untrack(() => quiz.items));
+	let item = $state.raw<Schemas['QuizItem']>();
+	let area = $state.raw(untrack(() => base)),
+		district: Area;
+	let partStep = $state(false),
+		missedPart = $state(false);
+	type Phase = 'loading' | 'error' | 'ask' | 'partMiss' | 'right' | 'wrong' | 'cheer' | 'end';
+	let phase = $state<Phase>('loading');
+	let selected = $state(''),
+		timedOut = $state(false),
+		choices = $state<string[]>([]);
+	let question = $state(0),
+		count = $state(0),
+		remaining = $state(0),
+		started = 0;
+	let returned = $state.raw<Schemas['QuizCard']>();
+	let timer: ReturnType<typeof setTimeout>,
+		clock: ReturnType<typeof setInterval>,
+		live = true;
+	const target = $derived((partStep ? item?.part : item?.id) ?? '');
+	const atCountry = $derived(two && area.slug === COUNTRY);
+	// While a quiz is played every shape is milk, and gold is only what was answered right in
+	// this session (O‘rganish, on the map), so the map fills as the player goes. "Name it" keeps
+	// the asked place the only gold; Sinov turns nothing gold.
+	let won = $state.raw<string[]>([]);
+	const gold: Record<string, number> = $derived(
+		mode === 'learn' && kind === 'find'
+			? shades(
+					quiz.items.map((i) => ({ ...i, known: won.includes(i.id) })),
+					atCountry
+				)
+			: {}
+	);
+	const correction = $derived(phase === 'partMiss' || phase === 'wrong');
+	const low = $derived(mode === 'test' && phase === 'ask' && remaining < 5000);
+	const allKnown = $derived(items.every((i) => i.known));
+	const previous = $derived(quiz.card.bests.find((b) => b.size === levelSize));
+	// a record only beats an earlier best: a first Sinov has nothing to beat
+	const newBest = $derived(
+		!!previous &&
+			(session.rights > previous.rights ||
+				(session.rights === previous.rights && session.ms < previous.ms))
+	);
+	const newLevels = $derived(
+		quiz.card.levels.filter(
+			(n) =>
+				items.slice(0, n).every((i) => i.known) && !quiz.items.slice(0, n).every((i) => i.known)
+		)
+	);
+	const nextLevel = $derived(
+		newLevels.length ? quiz.card.levels.find((n) => n > Math.max(...newLevels)) : undefined
+	);
+	const known = $derived(returned?.known ?? items.filter((i) => i.known).length);
+	const best = $derived(returned?.bests.find((b) => b.size === levelSize) ?? previous);
+	const placeName = (slug: string) => tx(area.names[slug] ?? lookup[slug]?.name);
+	const prompt = $derived(kind === 'name' ? t('quizWhere') : tx(item?.name));
+	const caption = $derived(
+		correction && timedOut
+			? t('timeUp')
+			: correction && selected && kind === 'find'
+				? t('quizThat', { name: placeName(selected) })
+				: ''
+	);
+
+	onMount(() => {
+		void next();
+	});
+	onDestroy(() => {
+		live = false;
+		clearTimeout(timer);
+		clearInterval(clock);
+	});
+	async function next() {
+		clearTimeout(timer);
+		clearInterval(clock);
+		selected = '';
+		timedOut = false;
+		missedPart = false;
+		if (!session.queue.length) {
+			area = base;
+			item = undefined;
+			partStep = false;
+			// the whole set known, and not before: the big gold map holds a moment first
+			if (allKnown && !quiz.items.every((i) => i.known)) {
+				phase = 'cheer';
+				sfx5k();
+				timer = setTimeout(() => (phase = 'end'), 1500);
+				return;
+			}
+			phase = 'end';
+			if (newLevels.length) sfxFanfare();
+			return;
+		}
+		phase = 'loading';
+		const asked = lookup[session.queue[0]];
+		try {
+			district = asked.part ? await loadArea(asked.part) : base;
+			if (!live) return;
+			partStep = two && kind === 'find';
+			item = asked;
+			area = partStep ? base : district;
+			count = (mode === 'test' ? session.attempts : session.rights) + 1;
+			choices =
+				kind === 'name'
+					? shuffled(
+							neighbours(
+								district.drawing.shapes,
+								asked.id,
+								choiceCount(session.attempts, levelSize)
+							)
+						).map((s) => s.slug)
+					: [];
+			question++;
+			phase = 'ask';
+			remaining = limit;
+			started = performance.now();
+			if (mode === 'test') clock = setInterval(checkClock, 80);
+		} catch {
+			if (live) phase = 'error';
+		}
+	}
+	function checkClock() {
+		if (mode !== 'test' || phase !== 'ask') return;
+		remaining = Math.max(0, limit - (performance.now() - started));
+		if (!remaining) {
+			timedOut = true;
+			selected = '';
+			finish(false);
+		}
+	}
+	function enterDistrict() {
+		partStep = false;
+		area = district;
+		selected = '';
+		phase = 'ask';
+	}
+	function pick(slug: string) {
+		if (phase !== 'ask') return;
+		unlockAudio();
+		checkClock();
+		if (phase === 'ask') selected = slug;
+	}
+	function submit(slug: string) {
+		if (phase !== 'ask' || !slug) return;
+		unlockAudio();
+		checkClock();
+		if (phase !== 'ask') return;
+		selected = slug;
+		if (partStep) {
+			if (slug === target) {
+				enterDistrict();
+				return;
+			}
+			if (mode === 'learn') {
+				missedPart = true;
+				phase = 'partMiss';
+				return;
+			}
+		}
+		finish(slug === target);
+	}
+	function finish(stepRight: boolean) {
+		if (!item || phase !== 'ask') return;
+		clearInterval(clock);
+		const right = stepRight && !missedPart;
+		session = answer(
+			session,
+			right,
+			mode === 'test' ? Math.min(limit, performance.now() - started) : 0
+		);
+		items = items.map((i) => (i.id === item!.id ? { ...i, known: right } : i));
+		if (right) won = [...won, item.id];
+		else void placeFace(item.id).catch(() => {}); // its face on the end card, ready in time
+		const last = !session.queue.length;
+		const test =
+			last && mode === 'test'
+				? { size: levelSize, rights: session.rights, ms: session.ms }
+				: undefined;
+		void saveAnswer(quiz.card.id, { item: item.id, right }, test).then(
+			(card) => {
+				if (live && last) returned = card;
+			},
+			() => {
+				if (live) showToast(t('err_network'));
+			}
+		);
+		phase = stepRight ? 'right' : 'wrong';
+		if (right) sfxLearned();
+		if (partStep && mode === 'test') {
+			timer = setTimeout(() => {
+				partStep = false;
+				area = district;
+				selected = '';
+				timer = setTimeout(next, 650);
+			}, 650);
+		} else if (stepRight || mode === 'test') {
+			timer = setTimeout(next, stepRight ? (kind === 'name' ? 400 : 600) : 1200);
+		}
+	}
+</script>
+
+{#if phase === 'end'}
+	<main class="result" data-result>
+		<div class="mini"><PlaceInParent parent={base.slug} shades={shades(items, two)} /></div>
+		<section class="panel summary">
+			{#if mode === 'learn'}<h1 class="d">{t('quizKnown', { n: known, m: quiz.card.count })}</h1>
+			{:else}<h1 class="d">{session.rights} / {levelSize}</h1>
+				<p class="d">⏱ {fmtClock(session.ms / 1000)}</p>
+				{#if returned && newBest && best?.rights === session.rights && best.ms === session.ms}<strong
+						>{t('newBest')}</strong
+					>{:else if best}<small>{t('quizBest', { score: bestScore(best) })}</small>{/if}
+			{/if}
+			{#if mode === 'learn' && allKnown}
+				<!-- nothing left to learn here: the one key is the test -->
+				<button class="btn btn-primary" onclick={() => onrestart('test', levelSize)}
+					>{t('quizTest')}</button
+				>
+			{:else}
+				<button
+					class="btn btn-primary"
+					onclick={() => onrestart(mode, mode === 'learn' && nextLevel ? nextLevel : levelSize)}
+					>{mode === 'learn' && nextLevel
+						? t('quizNext', { n: nextLevel })
+						: t('quizAgain')}</button
+				>
+				<button
+					class="btn btn-ghost"
+					onclick={() => onrestart(mode === 'learn' ? 'test' : 'learn', levelSize)}
+					>{t(mode === 'learn' ? 'quizTest' : 'quizLearn')}</button
+				>
+			{/if}
+		</section>
+		{#if session.missed.length}<section class="panel misses">
+				<h2>{t('quizMissed')}</h2>
+				{#each session.missed as id (id)}<div>
+						<span><PlaceInParent place={id} on="panel" /></span>{tx(lookup[id].name)}
+					</div>{/each}
+			</section>{/if}
+		<a href={back}>{t('quizMap')}</a>
+	</main>
+{:else}
+	<main class="play">
+		<Atlas
+			{area}
+			colors={phase === 'cheer' ? shades(items, two) : gold}
+			asked={kind === 'name' && phase === 'ask' ? target : ''}
+			onanswer={kind === 'find' && phase === 'ask' ? submit : undefined}
+			onpick={kind === 'find' && phase === 'ask' ? pick : undefined}
+			selected={kind === 'find' && phase === 'ask' ? selected : ''}
+			focusCorrection={kind === 'find'}
+			wrong={correction ? selected : ''}
+			correct={correction ? target : ''}
+			right={phase === 'right' && !gold[target] ? target : ''}
+			{caption}
+			shine={phase === 'cheer'}
+			reset={question}
+			foot={phase === 'cheer' ? 24 : kind === 'find' ? 86 : Math.ceil(choices.length / 2) * 64 + 78}
+		/>
+		<div class="danger" class:on={low} aria-hidden="true"></div>
+		<a class="cap exit" href={back} aria-label={t('close')}>×</a>
+		{#if phase === 'cheer'}<!-- the map speaks for itself -->
+		{:else if item && phase !== 'loading' && phase !== 'error'}
+			<div
+				class="cap pill"
+				data-item={item.id}
+				data-part={item.part}
+				data-question={question}
+				aria-live="polite"
+			>
+				<b use:fitWords={prompt}>{prompt}</b>
+				{#if two && kind === 'find'}<small>{t(partStep ? 'quizFirst' : 'quizThen')}</small>{/if}
+				{#if mode === 'test'}<i class:low style:width="{(remaining / limit) * 100}%"></i>{/if}
+			</div>
+			{#if mode === 'test'}<span class="cap score">✓ {session.rights}</span>{/if}
+			<span class="cap count">{count} / {levelSize}</span>
+			<div class="controls" class:naming={kind === 'name'}>
+				{#if kind === 'name'}<div class="choices">
+						{#each choices as id (id)}
+							<button
+								class="btn"
+								class:yes={(correction || phase === 'right') && id === target}
+								class:no={correction && selected === id}
+								data-choice={id}
+								disabled={phase !== 'ask'}
+								onclick={() => submit(id)}>{placeName(id)}</button
+							>
+						{/each}
+					</div>{/if}
+				{#if kind === 'find' && phase === 'ask' && selected}<button
+						class="btn btn-primary"
+						onclick={() => submit(selected)}>{t('quizConfirm')}</button
+					>{/if}
+				{#if mode === 'learn' && correction}<button
+						class="btn btn-primary"
+						onclick={() => (partStep ? enterDistrict() : next())}>{t('quizContinue')}</button
+					>{/if}
+			</div>
+		{:else}<div class="cap pill">
+				{phase === 'error' ? t('err_network') : t('waitABit')}
+				{#if phase === 'error'}<button class="chip" onclick={next}>{t('retry')}</button>{/if}
+			</div>{/if}
+	</main>
+{/if}
+
+<style>
+	.play {
+		position: relative;
+		height: 100dvh;
+		width: 100%;
+		overflow: hidden;
+	}
+	.pill,
+	.exit,
+	.count,
+	.score,
+	.controls {
+		position: absolute;
+	}
+	.cap {
+		border-radius: 999px;
+	}
+	.pill,
+	.exit,
+	.score {
+		top: max(12px, env(safe-area-inset-top));
+	}
+	.pill {
+		left: 50%;
+		transform: translateX(-50%);
+		width: max-content;
+		max-width: calc(100% - 128px);
+		text-align: center;
+		display: grid;
+		gap: 2px;
+		overflow: hidden;
+		padding: 10px 16px;
+	}
+	.pill b {
+		min-width: 0;
+		white-space: nowrap;
+		font: 800 clamp(17px, 3.8vw, 24px)/1.15 var(--f-disp);
+	}
+	.pill small {
+		font-size: 12px;
+	}
+	.pill i {
+		position: absolute;
+		bottom: 0;
+		left: 0;
+		height: 3px;
+		background: var(--gold);
+	}
+	.pill i.low {
+		background: var(--red);
+	}
+	/* under five seconds: the screen's edges glow red and breathe, as a round's clock does */
+	.danger {
+		position: fixed;
+		inset: 0;
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity 0.4s;
+	}
+	.danger::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: radial-gradient(
+			ellipse at center,
+			transparent 64%,
+			color-mix(in srgb, var(--red) 22%, transparent) 86%,
+			color-mix(in srgb, var(--red) 55%, transparent) 100%
+		);
+		box-shadow:
+			inset 0 0 90px 18px var(--red-glow),
+			inset 0 0 0 3px color-mix(in srgb, var(--red) 55%, transparent);
+		animation: breath 1s ease-in-out infinite;
+	}
+	.danger.on {
+		opacity: 1;
+	}
+	@keyframes breath {
+		0%,
+		100% {
+			opacity: 0.55;
+		}
+		50% {
+			opacity: 1;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.danger::after {
+			animation: none;
+		}
+	}
+	.exit,
+	.score,
+	.count {
+		display: grid;
+		place-items: center;
+		min-width: 42px;
+		min-height: 40px;
+		padding: 4px 9px;
+		text-decoration: none;
+		font-weight: 750;
+	}
+	.exit {
+		left: 12px;
+		font-size: 25px;
+	}
+	.score {
+		right: 12px;
+	}
+	.count {
+		left: 12px;
+		bottom: max(12px, env(safe-area-inset-bottom));
+	}
+	.controls {
+		left: 50%;
+		bottom: max(12px, env(safe-area-inset-bottom));
+		transform: translateX(-50%);
+		width: min(460px, calc(100% - 145px));
+		display: grid;
+		gap: 8px;
+	}
+	.controls.naming {
+		bottom: max(64px, calc(env(safe-area-inset-bottom) + 54px));
+		width: min(540px, calc(100% - 24px));
+	}
+	.choices {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 7px;
+	}
+	.choices button {
+		padding: 8px;
+		min-height: 46px;
+		height: auto;
+		text-transform: none;
+		font: 700 clamp(14px, 3.5vw, 18px)/1.15 var(--f-text);
+	}
+	.choices button:disabled {
+		opacity: 1;
+	}
+	.choices .yes {
+		background: var(--key-hi);
+		color: var(--ring-deep);
+	}
+	.choices .no {
+		background: var(--red);
+		color: var(--cap-ink);
+	}
+	.result {
+		max-width: 460px;
+		margin: auto;
+		display: grid;
+		padding: 16px;
+		gap: 16px;
+		text-align: center;
+	}
+	.mini {
+		height: clamp(120px, 26dvh, 220px);
+	}
+	.summary,
+	.misses {
+		display: grid;
+		padding: 18px;
+		gap: 12px;
+	}
+	.summary h1 {
+		font-size: 32px;
+	}
+	.misses {
+		text-align: start;
+	}
+	.misses div {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.misses span {
+		display: block;
+		flex: none;
+		width: 48px;
+		height: 42px;
+	}
+	.result > a {
+		color: var(--on-ground-2);
+		padding: 12px;
+	}
+</style>

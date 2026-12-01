@@ -1,25 +1,291 @@
 <script lang="ts">
-	import MenuRow from '#lib/components/MenuRow.svelte';
-	import SubPage from '#lib/components/SubPage.svelte';
-	import { t } from '#lib/i18n/index.svelte.js';
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { onDestroy } from 'svelte';
+	import GameBar from '#lib/components/GameBar.svelte';
+	import { api, call, type Schemas } from '#lib/api/client.js';
+	import { ensureSession, session } from '#lib/session.svelte.js';
+	import { t, tx } from '#lib/i18n/index.svelte.js';
+	import { load, save } from '#lib/storage.js';
+	import { COUNTRY } from '#lib/maps/picks.js';
+	import Atlas from '#lib/maps/Atlas.svelte';
+	import { getQuiz } from '#lib/learn/save.js';
+	import { shades, bestScore } from '#lib/learn/progress.js';
+	import { loadArea, type Area } from '#lib/maps/area.js';
+
+	let topic = $state(load('learn_topic', 'regions') === 'districts' ? 'districts' : 'regions');
+	let kind = $state(load('learn_kind', 'find') === 'name' ? 'name' : 'find');
+	let catalog = $state.raw<Schemas['QuizCard'][]>([]);
+	let area = $state.raw<Area>(),
+		quiz = $state.raw<Schemas['Quiz']>();
+	let size = $state(0),
+		retry = $state(0),
+		failed = $state(false),
+		catalogError = $state(false);
+	let peek = $state(''),
+		timer: ReturnType<typeof setTimeout>;
+	onDestroy(() => clearTimeout(timer));
+	const at = $derived(page.url.searchParams.get('at'));
+	const card = $derived(
+		catalog.find((c) => c.area === at && c.topic === 'districts') ??
+			catalog.find((c) => c.id === 'uz-' + topic)
+	);
+	$effect(() => {
+		void session.version;
+		void retry;
+		let live = true;
+		catalog = [];
+		catalogError = false;
+		ensureSession()
+			.then(() => call(api().GET('/v1/learn')))
+			.then(
+				(list) => {
+					if (live) catalog = list.quizzes;
+				},
+				() => {
+					if (live) catalogError = true;
+				}
+			);
+		return () => {
+			live = false;
+		};
+	});
+	$effect(() => {
+		const c = card;
+		if (!c) {
+			quiz = undefined;
+			return;
+		}
+		let live = true;
+		failed = false;
+		peek = '';
+		Promise.all([loadArea(c.area, true), getQuiz(c.id)]).then(
+			([a, q]) => {
+				if (live) {
+					area = a;
+					quiz = q;
+					size = q.card.levels[q.card.level];
+				}
+			},
+			() => {
+				if (live) failed = true;
+			}
+		);
+		return () => {
+			live = false;
+		};
+	});
+	const best = $derived(quiz?.card.bests.find((b) => b.size === size));
+	const step = $derived(quiz ? quiz.card.levels.indexOf(size) : -1);
+	const stepKnown = $derived(!!quiz && quiz.items.slice(0, size).every((i) => i.known));
+	function explore(slug?: string) {
+		const url = new URL(page.url.href);
+		if (slug && slug !== COUNTRY) url.searchParams.set('at', slug);
+		else url.searchParams.delete('at');
+		void goto(url, { replace: true, reset: false });
+	}
+	function tap(slug: string) {
+		clearTimeout(timer);
+		peek = slug;
+		timer = setTimeout(() => (peek = ''), 2000);
+	}
+	const url = (mode: string) => `/learn/${quiz?.card.id}?mode=${mode}&kind=${kind}&size=${size}`;
 </script>
 
-<SubPage title={t('tabLearn')}>
-	<nav class="panel-list" aria-label={t('tabLearn')}>
-		<MenuRow href="/me/missed" label={t('missedTitle')} color="var(--red)">
-			{#snippet icon()}
-				<svg viewBox="0 0 24 24" aria-hidden="true">
-					<path d="M12 21s6.5-6.6 6.5-11.5a6.5 6.5 0 0 0-13 0C5.5 14.4 12 21 12 21z" />
-					<path d="m10 7.5 4 4m0-4-4 4" />
-				</svg>
-			{/snippet}
-		</MenuRow>
-		<MenuRow href="/me/streets" label={t('myStreets')} color="var(--gold)">
-			{#snippet icon()}
-				<svg viewBox="0 0 24 24" aria-hidden="true">
-					<path d="M4 20 9.5 4M20 20 14.5 4M12 6v2.5M12 11v2.5M12 16v2.5" />
-				</svg>
-			{/snippet}
-		</MenuRow>
-	</nav>
-</SubPage>
+<svelte:head><title>{t('tabLearn')} · GeoShafaq</title></svelte:head>
+<div class="learn">
+	<GameBar />
+	<main class="picker-layout">
+		<div class="atlas">
+			{#if area}<Atlas
+					{area}
+					browse
+					onpick={quiz ? tap : undefined}
+					onnavigate={quiz ? explore : undefined}
+					colors={quiz ? shades(quiz.items, quiz.card.steps === 2) : {}}
+					selected={peek}
+					caption={tx(area.names[peek])}
+				/>{/if}
+		</div>
+		<div class="side">
+			{#if failed || catalogError}<p class="cap">
+					{t('err_network')} <button class="chip" onclick={() => retry++}>{t('retry')}</button>
+				</p>
+			{:else if quiz && area}
+				<section
+					class="panel card"
+					inert={card?.id !== quiz.card.id}
+					aria-busy={card?.id !== quiz.card.id}
+				>
+					{#if area.slug === COUNTRY}<div class="segmented">
+							{#each ['regions', 'districts'] as v}<button
+									aria-pressed={topic === v}
+									onclick={() => {
+										topic = v;
+										save('learn_topic', v);
+									}}>{t(v === 'regions' ? 'quizRegions' : 'quizAll')}</button
+								>{/each}
+						</div>
+					{:else}<h1 class="d">{t('quizDistricts', { place: tx(area.name) })}</h1>{/if}
+					<p>
+						{t('quizKnown', {
+							n: quiz.card.known,
+							m: quiz.card.count
+						})}{#if quiz.card.known === quiz.card.count}
+							<small>· {t('quizAllKnown')}</small>{/if}
+					</p>
+					<progress
+						aria-label={t('quizKnown', { n: quiz.card.known, m: quiz.card.count })}
+						value={quiz.card.known}
+						max={quiz.card.count}
+					></progress>
+					<div class="level" role="group" aria-label={t('quizLevel')}>
+						<button
+							class="icon-btn"
+							aria-label={t('quizLevelDown')}
+							style:visibility={step > 0 ? 'visible' : 'hidden'}
+							onclick={() => (size = quiz!.card.levels[step - 1])}>‹</button
+						>
+						<span data-level={size}
+							>{t('quizStep', { level: step + 1, n: size })}{#if stepKnown}&nbsp;✓{/if}</span
+						>
+						<button
+							class="icon-btn"
+							aria-label={t('quizLevelUp')}
+							style:visibility={step < quiz.card.levels.length - 1 ? 'visible' : 'hidden'}
+							onclick={() => (size = quiz!.card.levels[step + 1])}>›</button
+						>
+					</div>
+					<div class="segmented">
+						{#each ['find', 'name'] as v}<button
+								aria-pressed={kind === v}
+								onclick={() => {
+									kind = v;
+									save('learn_kind', v);
+								}}>{t(v === 'find' ? 'quizFind' : 'quizName')}</button
+							>{/each}
+					</div>
+					<div class="actions">
+						<a class="btn btn-primary" href={url('learn')}>{t('quizLearn')}</a>
+						<div>
+							<a class="btn btn-ghost on-panel" href={url('test')}>{t('quizTest')}</a>
+							{#if best}<small>{t('quizBest', { score: bestScore(best) })}</small>{/if}
+						</div>
+					</div>
+				</section>
+			{:else}<p role="status">{t('waitABit')}</p>{/if}
+		</div>
+	</main>
+</div>
+
+<style>
+	.learn {
+		max-width: 560px;
+		margin: auto;
+		padding: 0 16px 16px;
+	}
+	.atlas {
+		height: var(--picker-map-height, 32dvh);
+		min-height: 220px;
+	}
+	.side,
+	.card {
+		display: grid;
+		gap: 12px;
+		min-width: 0;
+	}
+	.card {
+		padding: 16px;
+	}
+	h1 {
+		font-size: clamp(21px, 5vw, 30px);
+		line-height: 1.15;
+	}
+	.card p {
+		font-weight: 650;
+		margin-bottom: -7px;
+	}
+	progress {
+		width: 100%;
+		height: 5px;
+		border: 0;
+		appearance: none;
+		background: var(--panel-2);
+		border-radius: 9px;
+		overflow: hidden;
+		color: var(--gold);
+	}
+	progress::-webkit-progress-bar {
+		background: var(--panel-2);
+	}
+	progress::-webkit-progress-value {
+		background: var(--gold);
+	}
+	progress::-moz-progress-bar {
+		background: var(--gold);
+	}
+	.actions {
+		display: flex;
+		gap: 6px;
+		align-items: start;
+		flex-wrap: wrap;
+	}
+	/* the level: one quiet line, a step down or up on its sides */
+	.level {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin-top: -4px;
+	}
+	.level span {
+		font-weight: 650;
+		color: var(--ink-2);
+		white-space: nowrap;
+	}
+	.level button {
+		width: 36px;
+		height: 36px;
+		font-size: 22px;
+		line-height: 1;
+		padding-bottom: 3px;
+	}
+	.actions > a {
+		flex: 1;
+	}
+	.actions > div {
+		display: grid;
+		text-align: center;
+		gap: 5px;
+	}
+	small {
+		font-size: 12px;
+		color: var(--ink-2);
+	}
+	@media (min-width: 961px) {
+		.learn {
+			max-width: none;
+			padding: 0 40px 16px;
+			height: 100%;
+			display: flex;
+			flex-direction: column;
+		}
+		main {
+			flex: 1;
+			display: grid;
+			grid-template-columns: min(36vw, 400px) minmax(0, 1fr);
+			gap: 28px;
+			align-items: center;
+		}
+		.atlas {
+			grid-column: 2;
+			grid-row: 1;
+			height: 100%;
+			min-height: 400px;
+		}
+		.side {
+			grid-column: 1;
+			grid-row: 1;
+		}
+	}
+</style>

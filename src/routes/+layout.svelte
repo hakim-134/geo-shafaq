@@ -20,6 +20,7 @@
 	const path = $derived(page.url.pathname);
 	const showTabs = $derived(
 		!path.startsWith('/game/') &&
+			!page.params.quiz &&
 			(!path.startsWith('/room/') || lobby === page.params.code?.toUpperCase())
 	);
 	let content: HTMLDivElement;

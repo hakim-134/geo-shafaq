@@ -58,7 +58,7 @@
 
 <SubPage
 	title={t('missedTitle')}
-	back={{ href: '/learn', label: t('tabLearn') }}
+	back={{ href: '/me', label: t('profile') }}
 	footer={data?.streets.length ? playMissed : undefined}
 >
 	{#if data?.streets.length}

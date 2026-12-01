@@ -119,6 +119,21 @@
 					{#snippet icon()}<Coin size={24} />{/snippet}
 				</MenuRow>
 			{/if}
+			<MenuRow href="/me/missed" label={t('missedTitle')} color="var(--red)">
+				{#snippet icon()}
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M12 21s6.5-6.6 6.5-11.5a6.5 6.5 0 0 0-13 0C5.5 14.4 12 21 12 21z" />
+						<path d="m10 7.5 4 4m0-4-4 4" />
+					</svg>
+				{/snippet}
+			</MenuRow>
+			<MenuRow href="/me/streets" label={t('myStreets')} color="var(--gold)">
+				{#snippet icon()}
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M4 20 9.5 4M20 20 14.5 4M12 6v2.5M12 11v2.5M12 16v2.5" />
+					</svg>
+				{/snippet}
+			</MenuRow>
 			<MenuRow href="/shop" label={t('shopTitle')} color="var(--key)">
 				{#snippet icon()}<svg viewBox="0 0 24 24"
 						><path d="M4 9.5 5.5 4h13L20 9.5M4 9.5V20h16V9.5M4 9.5h16M9.5 20v-6h5v6" /></svg

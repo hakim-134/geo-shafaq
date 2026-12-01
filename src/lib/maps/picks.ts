@@ -3,7 +3,7 @@
 // map (`uzbekistan`, `historic`). The list holds 1 to 8 items, none inside another: picking a place
 // that holds picked ones takes their place, picking one inside a picked one narrows it down. Each
 // item keeps its own colour (1 to 8, `--pick-N` in app.css) while it is in the list; a new one
-// takes the first colour free. Pure: the home and its map (HomeMap) share it.
+// takes the first colour free.
 import type { MapSummary, Schemas, Text } from '#lib/api/client.js';
 
 export const MAX_PICKS = 8;
@@ -17,7 +17,7 @@ export interface Pick {
 	/** The places round it, the country first (Yunusobod: uzbekistan, toshkent; a region:
 	 * uzbekistan; the country: none). Unknown until fetched. */
 	path?: string[];
-	/** What the map is made of (the historic cities: their places, starred on the map). */
+	/** What the map is made of (the historic cities: their places). */
 	places?: string[];
 	name?: Text;
 	/** The small tag over its name: its parent, or what a ready map is ("Asosiy ko‘chalar"). */

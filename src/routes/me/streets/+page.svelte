@@ -38,7 +38,7 @@
 	const shown = $derived((data?.streets ?? []).filter((s) => filter === 'all' || s.learned));
 </script>
 
-<SubPage title={t('myStreets')} back={{ href: '/learn', label: t('tabLearn') }}>
+<SubPage title={t('myStreets')} back={{ href: '/me', label: t('profile') }}>
 	{#if data}
 		{#if data.streets.length}
 			<section class="score">

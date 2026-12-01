@@ -1,5 +1,7 @@
 <script lang="ts">
-	import HomeMap, { placeDetail } from './HomeMap.svelte';
+	import { untrack } from 'svelte';
+	import Atlas from './Atlas.svelte';
+	import { CITY, REGION, loadArea, placeDetail, type Area } from './area.js';
 	import PlaceInParent from './PlaceInParent.svelte';
 	import PickFace from './PickFace.svelte';
 	import Sheet from '#lib/components/Sheet.svelte';
@@ -60,7 +62,50 @@
 	const ready = $derived(
 		[...(maps ?? roomMaps)].sort((a, b) => +(b.slug === COUNTRY) - +(a.slug === COUNTRY))
 	);
-	let homeMap = $state<ReturnType<typeof HomeMap>>();
+	let area = $state.raw<Area>();
+	let leaf = $state('');
+	let navigation = 0;
+	const card = $derived(
+		leaf ? area?.detail.children.find((c) => c.slug === leaf) : area?.detail.place
+	);
+	const onScreen = $derived.by((): NewPick | undefined => {
+		if (!area || !card || card.slug === COUNTRY || !card.panoramas) return;
+		const parents = leaf ? [...area.detail.path, area.detail.place] : area.detail.path;
+		return {
+			place: card.slug,
+			face: card.slug,
+			map: card.slug === CITY ? 'tashkent-streets' : card.map,
+			name: card.name,
+			top: parents.at(-1)?.name,
+			path: parents.map((p) => p.slug)
+		};
+	});
+	$effect(() => {
+		shownPlace = onScreen;
+	});
+	const taken = $derived(ownList && picks.find((p) => p.map === onScreen?.map));
+	const fills = $derived(
+		Object.fromEntries(picks.flatMap((p) => (p.place ? [[p.place, pickColor(p)]] : [])))
+	);
+	const outlines = $derived.by(() => {
+		const colors: Record<string, string> = {};
+		if (area?.slug === COUNTRY)
+			for (const p of picks) {
+				const part = p.path?.[1];
+				if (part) colors[part] ??= pickColor(p);
+			}
+		return colors;
+	});
+
+	// Retry the initial map when the home or lobby receives its map list after reconnecting.
+	$effect(() => {
+		void current;
+		if (!untrack(() => area))
+			loadArea(COUNTRY).then(
+				(a) => (area ??= a),
+				() => {}
+			);
+	});
 	let pending: Promise<boolean> | undefined;
 	let revision = 0;
 
@@ -77,8 +122,47 @@
 		}
 	});
 
-	export async function flyTo(place: string) {
-		return homeMap?.flyTo(place);
+	async function openArea(slug: string, selected = '', request = ++navigation) {
+		const next = await loadArea(slug, true);
+		if (
+			request !== navigation ||
+			(selected && !next.detail.children.some((c) => c.slug === selected))
+		)
+			return false;
+		area = next;
+		leaf = selected;
+		return true;
+	}
+
+	function navigate(slug: string) {
+		openArea(slug).catch(() => showToast(t('err_network')));
+	}
+	function keydown(e: KeyboardEvent) {
+		if (
+			e.key !== 'Escape' ||
+			readonly ||
+			!area ||
+			area.slug === COUNTRY ||
+			document.querySelector('[aria-modal="true"]')
+		)
+			return;
+		navigate(area.slug === CITY ? REGION : COUNTRY);
+	}
+	function selectLeaf(slug: string) {
+		navigation++;
+		leaf = slug === leaf ? '' : slug;
+	}
+
+	// A list picture or legacy link may point straight at a district.
+	export async function flyTo(place = COUNTRY) {
+		const request = ++navigation;
+		try {
+			const path = (await placeDetail(place)).path;
+			const part = path[1]?.slug;
+			return await openArea(part ?? place, part ? (path[2]?.slug ?? place) : '', request);
+		} catch {
+			return false;
+		}
 	}
 
 	export async function waitForPicks() {
@@ -225,17 +309,35 @@
 	}
 </script>
 
+<svelte:window onkeydown={keydown} />
+
 <div class="picker-map">
-	<HomeMap
-		bind:this={homeMap}
-		bind:shownPlace
-		{picks}
-		{ownList}
-		{locked}
-		{readonly}
-		onpick={add}
-		onunpick={remove}
-	/>
+	{#if area}
+		<Atlas
+			{area}
+			browse
+			{fills}
+			{outlines}
+			onpick={readonly ? undefined : selectLeaf}
+			onnavigate={readonly ? undefined : navigate}
+			selected={leaf}
+			caption={tx(area.names[leaf])}
+		/>
+		{#if !readonly && area.slug !== COUNTRY && card && picks.length}
+			<button
+				class="btn btn-ghost on-panel take"
+				class:taken={!!taken}
+				style:--pc={taken ? pickColor(taken) : undefined}
+				disabled={locked || !onScreen || (!!taken && picks.length === 1)}
+				onclick={() => {
+					if (taken) remove(taken.map);
+					else if (onScreen) add(onScreen);
+				}}
+			>
+				{t(!onScreen ? 'soon' : taken ? 'pickedOne' : 'pickThis')}
+			</button>
+		{/if}
+	{/if}
 </div>
 
 <header class="picker-place" class:shared>
@@ -243,7 +345,12 @@
 		<ul class="picks">
 			{#each picks as p (p.map)}
 				<li class="pk" style:--pc={pickColor(p)}>
-					<button class="pk-go" aria-label={tx(p.name)} onclick={() => homeMap?.flyTo(p.place)}>
+					<button
+						class="pk-go"
+						disabled={readonly}
+						aria-label={tx(p.name)}
+						onclick={() => flyTo(p.place)}
+					>
 						<PickFace pick={p} name="short" />
 					</button>
 					{#if !readonly}<button
@@ -267,8 +374,9 @@
 						     colour: Tashkent's streets are Tashkent in its region -->
 				<button
 					class="pic pop-pic"
+					disabled={readonly}
 					aria-label={tx(one.name)}
-					onclick={() => homeMap?.flyTo(one.place)}
+					onclick={() => flyTo(one.place)}
 				>
 					<PickFace pick={one} />
 				</button>
@@ -333,8 +441,21 @@
 <style>
 	.picker-map {
 		display: grid;
+		grid-template-rows: minmax(0, 1fr) auto;
 		min-height: 0;
 		min-width: 0;
+	}
+	.take {
+		justify-self: end;
+		background: var(--panel);
+		height: 44px;
+		padding: 0 16px;
+	}
+	.take:disabled {
+		background: var(--panel);
+	}
+	.take.taken {
+		box-shadow: inset 0 0 0 2px var(--pc);
 	}
 	/* what you'll play: one place's picture beside a gold tag over its name, which floats on the
 	   stacked shadow; several places, a row of pictures. The block keeps one height whatever the

@@ -5,7 +5,6 @@ export function activeTab(path: string): 'play' | 'friends' | 'learn' | 'profile
 	const [root, sub] = path.split('/').slice(1);
 	if (!root) return 'play';
 	if (root === 'friends' || root === 'room') return 'friends';
-	if (root === 'learn' || (root === 'me' && (sub === 'missed' || sub === 'streets')))
-		return 'learn';
+	if (root === 'learn' && !sub) return 'learn';
 	if (['me', 'settings', 'shop', 'games'].includes(root)) return 'profile';
 }

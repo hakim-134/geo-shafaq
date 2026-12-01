@@ -331,6 +331,7 @@ export interface paths {
          * Changes the player's name or avatar.
          * @description Names are 2–24 characters (letters, digits, spaces, `_ - .`) and pass the name filter
          *     (uz/ru/en); `bad_name` otherwise. The avatar is one of `AppConfig.avatars`.
+         *     A player in a room is renamed there at once.
          */
         post: operations["updateProfile"];
         delete?: never;
@@ -1070,6 +1071,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/learn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every quiz of O‘rganish, with this player's progress (P1111 3.1).
+         * @description Uzbekistan's quizzes: `uz-regions` (the country's 14 parts on its map), `uz-<part>` for
+         *     each part (its districts and towns on the part's map: `uz-buxoro-viloyati`,
+         *     `uz-toshkent`), and `uz-districts` (every district and town of the country in two
+         *     steps: its part on the country's map, then the district inside it). Guests have
+         *     progress too; it moves with them when they sign in.
+         */
+        get: operations["listQuizzes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/learn/{quiz}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A quiz's places, easy first, each with whether this player knows it. */
+        get: operations["getQuiz"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/learn/{quiz}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The player's answers (one or a few at a time, as they are given), and a test's result at its end.
+         * @description A right answer adds one to the place's streak; a wrong one sets it to 0. A place is
+         *     known while its streak is at least 1, in every quiz that asks it (Jondor known in
+         *     `uz-buxoro-viloyati` is known in `uz-districts` too). `test` is a finished Sinov: it
+         *     is kept when it beats the player's best for that size (more right, then less time).
+         *     Quizzes earn no Barg.
+         */
+        post: operations["saveQuizAnswers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/pano/demo/{ref}": {
         parameters: {
             query?: never;
@@ -1103,6 +1169,72 @@ export interface components {
              */
             code: string;
             message?: string;
+        };
+        QuizList: {
+            /** @description `uz-regions`, `uz-districts`, then each part's quiz in the order of the country's map. */
+            quizzes: components["schemas"]["QuizCard"][];
+        };
+        QuizCard: {
+            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`. */
+            id: string;
+            /**
+             * @description What it asks, for the game to name it (with `area`'s name).
+             * @enum {string}
+             */
+            topic: "regions" | "districts" | "all-districts";
+            /** @description The place whose map it plays on (`uzbekistan` for regions and all-districts, the part for districts); also the quiz's face. */
+            area: string;
+            /**
+             * @description 2 for all-districts (the part first, then the district inside it).
+             * @enum {integer}
+             */
+            steps: 1 | 2;
+            /** @description How many places it asks. */
+            count: number;
+            /** @description How many of them this player knows. */
+            known: number;
+            /** @description The ladder, easy first. Each level is the first N places of `items`; the last is all of them (5, 10, 20, 50, 100 where smaller than `count`, then `count`). */
+            levels: number[];
+            /** @description The index in `levels` of the first level that has a place the player doesn't know yet; the last level when all are known. */
+            level: number;
+            /** @description The player's best Sinov at each level size played. */
+            bests: components["schemas"]["QuizBest"][];
+        };
+        QuizBest: {
+            /** @description The level's size. */
+            size: number;
+            rights: number;
+            /** @description The whole test's time */
+            ms: number;
+        };
+        Quiz: {
+            card: components["schemas"]["QuizCard"];
+            /** @description The places it asks, in the ladder's order (easy first). */
+            items: components["schemas"]["QuizItem"][];
+        };
+        QuizItem: {
+            /** @description The place's slug; its shape is in the area's drawing (`/v1/places/{area}/map`), or for two steps in its part's. */
+            id: string;
+            name: components["schemas"]["Text"];
+            /** @description Two steps only. The part of the country it lies in (its shape on the country's drawing); the item is drawn in `/v1/places/{part}/map`. */
+            part?: string;
+            known: boolean;
+        };
+        QuizAnswers: {
+            answers: components["schemas"]["QuizAnswer"][];
+            test?: components["schemas"]["QuizTest"];
+        };
+        QuizAnswer: {
+            /** @description A place of this quiz. */
+            item: string;
+            right: boolean;
+        };
+        /** @description A finished Sinov. */
+        QuizTest: {
+            /** @description One of the quiz's `levels`. */
+            size: number;
+            rights: number;
+            ms: number;
         };
         Health: {
             ok: boolean;
@@ -1936,6 +2068,7 @@ export interface components {
     };
     parameters: {
         Slug: string;
+        QuizId: string;
         GameId: string;
         UserId: string;
         RoundN: number;
@@ -3385,6 +3518,80 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    listQuizzes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The quizzes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizList"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    getQuiz: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quiz: components["parameters"]["QuizId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The quiz */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Quiz"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    saveQuizAnswers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quiz: components["parameters"]["QuizId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuizAnswers"];
+            };
+        };
+        responses: {
+            /** @description The quiz's card, as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizCard"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     getDemoPanorama: {

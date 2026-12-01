@@ -35,7 +35,7 @@ const { values: args } = parseArgs({
 		url: { type: 'string', default: 'http://localhost:8130' },
 		out: { type: 'string', default: 'scripts/playtest/out' },
 		views: { type: 'string', default: 'phone-light,phone-dark,laptop,laptop-dark' },
-		only: { type: 'string', default: 'solo,room,places,challenge,missed,shop' },
+		only: { type: 'string', default: 'solo,room,places,challenge,missed,shop,learn' },
 		chrome: { type: 'string', default: process.env.CHROME ?? '/usr/bin/google-chrome' }
 	}
 });
@@ -346,6 +346,42 @@ async function solo(browser: Browser, view: View, dir: string) {
 	await p.page.close();
 }
 
+// Use a tile's interior label point. A bounding-box centre can land outside a concave district.
+async function tapTile(who: Player, slug: string, twice = false) {
+	await sleep(400); // let the camera finish gliding before measuring a physical tap
+	const handle = await who.page.waitForFunction(
+		(id: string) => {
+			const el = document.querySelector<SVGPathElement>(
+				`path[data-x][data-slug="${CSS.escape(id)}"]`
+			);
+			const matrix = el?.getScreenCTM();
+			if (!el || !matrix) return false;
+			const point = new DOMPoint(Number(el.dataset.x), Number(el.dataset.y)).matrixTransform(
+				matrix
+			);
+			const hit = (x: number, y: number) =>
+				document.elementFromPoint(x, y)?.getAttribute('data-slug') === id;
+			const x = Math.round(point.x),
+				y = Math.round(point.y);
+			if (hit(x, y)) return { x, y };
+			const rect = el.getBoundingClientRect();
+			for (let y = Math.max(1, Math.ceil(rect.top)); y < Math.min(innerHeight, rect.bottom); y++) {
+				for (let x = Math.max(1, Math.ceil(rect.left)); x < Math.min(innerWidth, rect.right); x++) {
+					if (hit(x, y)) return { x, y };
+				}
+			}
+			return false;
+		},
+		{ timeout: 5000 },
+		slug
+	);
+	const point = await handle.jsonValue();
+	await handle.dispose();
+	if (!point) throw new Error('No visible tile for ' + slug);
+	await who.tapAt(point.x, point.y);
+	if (twice) await who.tapAt(point.x, point.y);
+}
+
 async function places(browser: Browser, view: View, dir: string) {
 	const p = new Player(view, 'places', dir);
 	await p.open(browser); // fresh browser context with no saved choice
@@ -357,7 +393,7 @@ async function places(browser: Browser, view: View, dir: string) {
 	// place on screen; nothing round the map moves.
 	p.begin();
 	await p.go('/');
-	await p.find('.msvg [role=button][aria-label]');
+	await p.find('.picker-map path[role=button]');
 	await sleep(1500);
 	// where the things round the map stand: the rules line, the key's box (not the key, which
 	// breathes for a new player), the quiet buttons
@@ -373,8 +409,6 @@ async function places(browser: Browser, view: View, dir: string) {
 	const still = await around();
 	await p.shot(J, 'map-country', 'the home at rest: the map of Uzbekistan, no way up');
 
-	// a place on the map, by the name it is read by
-	const place = (name: string) => p.find(`.msvg [role=button][aria-label="${name}"]`);
 	const listedFaces = () =>
 		p.page.$$eval('.picker-place .title, .picker-place .pk-go .pick-name', (names) =>
 			names.map((name) => (name as HTMLElement).innerText.trim())
@@ -382,25 +416,29 @@ async function places(browser: Browser, view: View, dir: string) {
 	const pick = async (name: string) => {
 		await p.tap(await p.findText(/^\W*tanlash$/i, 5000));
 		await sleep(1200);
-		const ok = await p.findText(/tanlangan/i, 5000).catch(() => null);
+		const ok = await p.find('.picker-map .take.taken', 5000).catch(() => null);
 		if (!ok)
 			problems.push(`${view.name} places: after "Tanlash" on ${name}, it doesn't say "Tanlangan"`);
 	};
 	const up = async () => {
-		await p.tap(await p.find('.mback:not(.off)'));
+		await p.tap(await p.find('.picker-map .back'));
 		await sleep(900);
 	};
 
-	// Tashkent: a round badge on the country; in it, Yunusobod
-	await p.tap(await place('Toshkent'));
-	await place('Yunusobod tumani');
+	// Tapping the city on the country enters its region. Tap the city again for its districts.
+	await tapTile(p, 'toshkent');
+	await p.find('.picker-map svg[aria-label="Toshkent viloyati"]');
+	await tapTile(p, 'toshkent');
+	await p.find('.picker-map path[data-slug="yunusobod-tumani"]');
 	await sleep(1200);
 	await p.shot(J, 'map-tashkent', "zoomed in place: Tashkent's districts, the square goes up");
 	if (moved(still, await around()))
 		problems.push(`${view.name} places: something round the map moved when it zoomed in`);
-	await p.tap(await place('Yunusobod tumani'));
+	await tapTile(p, 'yunusobod-tumani');
 	await sleep(1200);
-	await p.shot(J, 'map-yunusobod', 'a district fills the box: "Tanlash"');
+	await p.find('.picker-map path.selected[data-slug="yunusobod-tumani"]');
+	await p.find('.picker-map .caption');
+	await p.shot(J, 'map-yunusobod', 'Yunusobod outlined and named among the city districts');
 	await pick('Yunusobod');
 	const first = await listedFaces();
 	if (first.length !== 1 || first[0] !== 'Yunusobod')
@@ -408,19 +446,19 @@ async function places(browser: Browser, view: View, dir: string) {
 			`${view.name} places: after the first "Tanlash", the list says ${JSON.stringify(first)}`
 		);
 
-	// up to the country: Yunusobod → Tashkent → Toshkent viloyati → Uzbekistan
-	await up();
+	// Yunusobod is selected in the city view. Up goes to its region, then the country.
 	await up();
 	await p.shot(J, 'map-region', 'up from Tashkent: its region, the city one tile in it');
 	await up();
-	if (await p.has('.mback:not(.off)'))
-		problems.push(`${view.name} places: three taps up from Yunusobod are not the country`);
+	if (await p.has('.picker-map .back'))
+		problems.push(`${view.name} places: two taps up from the city are not the country`);
 
-	await p.tap(await place('Buxoro viloyati'));
+	await p.find('.picker-map path.outlined[data-slug="toshkent"]');
+	await tapTile(p, 'buxoro-viloyati');
 	await sleep(1200);
 	await pick('Buxoro');
 	await up();
-	await p.tap(await place('Samarqand viloyati'));
+	await tapTile(p, 'samarqand-viloyati');
 	await sleep(1200);
 	await pick('Samarqand');
 	await p.shot(J, 'map-samarqand', 'Samarqand picked, in its colour');
@@ -480,9 +518,9 @@ async function room(browser: Browser, view: View, dir: string) {
 	if (await host.has('input.link'))
 		problems.push(view.name + ' room: opened the share sheet on entry');
 
-	const regions = ['Buxoro viloyati', 'Samarqand viloyati'];
-	for (const name of regions) {
-		await host.tap(await host.find('.msvg [role=button][aria-label="' + name + '"]'));
+	const regions = ['buxoro-viloyati', 'samarqand-viloyati'];
+	for (const slug of regions) {
+		await tapTile(host, slug);
 		const take = await host.findText(/^\W*tanlash$/i);
 		await Promise.all([
 			host.page.waitForResponse(
@@ -492,11 +530,23 @@ async function room(browser: Browser, view: View, dir: string) {
 			),
 			host.tap(take)
 		]);
-		await host.tap(await host.find('button[aria-label="Uzoqlashtirish"].mback:not(.off)'));
+		await host.tap(await host.find('.picker-map .back'));
 		await sleep(900);
 	}
-	const picks = [/^Buxoro$/, /^Samarqand$/];
-	for (const name of picks) await host.findText(name);
+	const pickedNames = ['Buxoro', 'Samarqand'];
+	async function seePicks(player: Player) {
+		await player.page.waitForFunction(
+			(names: string[]) =>
+				names.every((name) =>
+					Array.from(document.querySelectorAll('.picker-place .pick-name')).some(
+						(el) => el.textContent?.trim() === name
+					)
+				),
+			{ timeout: 15000 },
+			pickedNames
+		);
+	}
+	await seePicks(host);
 	await host.shot(J, 'lobby-picked', 'Buxoro and Samarqand on the lobby map');
 	// the invite: the phone's share sheet (none in a headless Chrome: our own sheet), or the
 	// laptop's copy
@@ -533,11 +583,11 @@ async function room(browser: Browser, view: View, dir: string) {
 		code
 	);
 	for (const guest of [friend, friend2]) {
-		for (const name of picks) await guest.findText(name, 15000);
+		await seePicks(guest);
 		await guest.findText(/^Xonadan chiqish$/i);
 		if (await guest.findText(/^Kodim bor$/i, 500).catch(() => null))
 			problems.push(view.name + ' room: a joined guest sees "Kodim bor"');
-		if (await guest.has('.mtake, .pk-x'))
+		if (await guest.has('.picker-map path[role=button], .picker-map .take, .pk-x'))
 			problems.push(view.name + ' room: a guest has pick controls');
 	}
 	await sleep(2000);
@@ -845,8 +895,8 @@ async function missed(browser: Browser, view: View, dir: string) {
 	if (before !== 3) problems.push(`${view.name} missed: ${before} on the list after 3 far guesses`);
 
 	await p.go('/');
-	await p.tap(await p.findText(/^O‘rganish$/i));
-	await p.shot(J, 'learn', 'the ways to the missed and learned streets');
+	await p.tap(await p.findText(/Profil$/i));
+	await p.shot(J, 'profile', 'the ways to the missed and learned streets');
 	await p.tap(await p.findText(/^Adashgan ko‘chalarim(?:\s|$)/i));
 	await p.page.waitForFunction(() => location.pathname === '/me/missed');
 	await sleep(1000);
@@ -887,7 +937,7 @@ async function missed(browser: Browser, view: View, dir: string) {
 	if (await p.findText(/Yana o‘ynash/i, 800).catch(() => null))
 		problems.push(`${view.name} missed: "Yana o‘ynash" with nothing left to play`);
 	await p.go('/');
-	await p.tap(await p.findText(/^O‘rganish$/i));
+	await p.tap(await p.findText(/Profil$/i));
 	await p.tap(await p.findText(/^Adashgan ko‘chalarim(?:\s|$)/i));
 	await sleep(1000);
 	await p.shot(J, 'empty', 'the list, empty');
@@ -1400,11 +1450,11 @@ async function s6(browser: Browser, view: View, dir: string) {
 	async function mixedPlaces() {
 		await mix.open(browser);
 		await mix.go('/');
-		for (const name of ['Buxoro viloyati', 'Samarqand viloyati']) {
-			await mix.tap(await mix.find(`.mapbox:not(.zin) .msvg [role=button][aria-label="${name}"]`));
-			await mix.tap(await mix.find('.mtake:not(.off):not(.soon):not(.taken):not(:disabled)'));
-			await mix.find('.mtake.taken');
-			await mix.tap(await mix.find('.mback:not(.off)'));
+		for (const slug of ['buxoro-viloyati', 'samarqand-viloyati']) {
+			await tapTile(mix, slug);
+			await mix.tap(await mix.find('.picker-map .take:not(.taken):enabled'));
+			await mix.find('.picker-map .take.taken');
+			await mix.tap(await mix.find('.picker-map .back'));
 		}
 		await play(mix, /^O‘ynash\s+Buxoro · Samarqand$/i);
 		await guessMap(mix);
@@ -1421,7 +1471,202 @@ async function s6(browser: Browser, view: View, dir: string) {
 	}
 }
 
-const JOURNEYS = { solo, room, places, challenge, missed, shop, s6 } as const;
+async function learn(browser: Browser, view: View, dir: string) {
+	const p = new Player(view, 'learn', dir);
+	await p.open(browser);
+	p.begin();
+	const shot = (name: string) => p.shot('learn', name);
+	const button = async (text: RegExp) => p.tap(await p.findText(text));
+	const fail = (why: string) => {
+		throw new Error(why);
+	};
+	const tile = (slug: string) => tapTile(p, slug);
+	// In a quiz, a tap among small shapes first zooms in; the next tap picks.
+	async function pick(slug: string) {
+		for (let i = 0; i < 4; i++) {
+			await tile(slug);
+			await sleep(450);
+			if (await p.page.$(`path[data-x].selected[data-slug="${slug}"]`)) return;
+		}
+		fail('could not pick ' + slug);
+	}
+	const widths = (slugs: string[]) =>
+		p.page.evaluate(
+			(ids: string[]) =>
+				ids.map(
+					(id) =>
+						document
+							.querySelector(`path[data-x][data-slug="${CSS.escape(id)}"]`)!
+							.getBoundingClientRect().width
+				),
+			slugs
+		);
+	const asked = async () =>
+		(await p.find('.pill[data-item]')).evaluate((el) => el.getAttribute('data-item')!);
+	async function findAll(size: number, practice: boolean) {
+		const attempts = size + Number(practice);
+		for (let index = 0; index < attempts; index++) {
+			await p.find(`[data-question="${index + 1}"]`);
+			const target = await asked();
+			const choice =
+				index === 0
+					? await p.page.$eval(`path[data-x]:not([data-slug="${target}"])`, (el) =>
+							el.getAttribute('data-slug')!
+						)
+					: target;
+			if (index === 0 && practice) {
+				// In a crowded cluster the first double tap just zooms. Try the enlarged tile again.
+				for (let attempt = 0; attempt < 4; attempt++) {
+					await tapTile(p, choice, true);
+					if (await p.page.$('.caption')) break;
+				}
+			} else {
+				await pick(choice);
+				await button(/^tasdiqlash$/i);
+			}
+			if (index === 0 && practice) {
+				await p.find('.caption');
+				await sleep(400);
+				await shot('toshkent-wrong');
+				await button(/^davom etish$/i);
+			}
+		}
+	}
+	// the faces of the missed places are drawn when the card is (they are fetched at the miss)
+	async function facesDrawn() {
+		const blank = await p.page.$$eval(
+			'.misses div',
+			(rows) => rows.filter((r) => !r.querySelector('svg path')).length
+		);
+		if (blank) fail(`${blank} missed row(s) without a face when the card showed`);
+	}
+	await p.go('/learn');
+	await p.find('a[href*="uz-regions?"]');
+	await shot('country');
+	await tile('buxoro-viloyati');
+	await p.find('a[href*="uz-buxoro-viloyati?"]');
+	await sleep(400);
+	await tile('jondor-tumani');
+	await p.find('.caption');
+	await sleep(300);
+	await shot('buxoro-jondor');
+	await p.tap(await p.find('.atlas .back'));
+	await p.find('a[href*="uz-regions?"]');
+	await sleep(400);
+	await tile('toshkent-viloyati');
+	await p.find('a[href*="uz-toshkent-viloyati?"]');
+	await tile('toshkent');
+	await p.find('a[href*="uz-toshkent?"]');
+	while (!(await p.page.$('[data-level="13"]'))) await button(/^›$/);
+	await p.tap(await p.find('a[href*="uz-toshkent?mode=learn"][href$="size=13"]'));
+	await findAll(13, true);
+	// the whole of Tashkent known: the big gold map holds a moment with its shine, then the card
+	await p.find('.shine', 5000);
+	await sleep(700);
+	await shot('toshkent-all-gold');
+	await p.find('[data-result]');
+	await p.page.waitForFunction(() =>
+		document.querySelector('[data-result] h1')?.textContent?.includes('13 / 13')
+	);
+	if (await p.page.$('[data-result] .btn-ghost')) fail('a second key on a fully known quiz');
+	await p.findText(/^sinov$/i);
+	await shot('toshkent-learned');
+	await p.go('/learn/uz-regions?mode=test&kind=find&size=5');
+	await findAll(5, false);
+	await p.find('[data-result]');
+	await p.page.waitForFunction(() =>
+		document.querySelector('[data-result] h1')?.textContent?.includes('4 / 5')
+	);
+	await facesDrawn();
+	if (await p.page.$eval('[data-result]', (el) => el.textContent!.includes('Yangi rekord')))
+		fail('a record on the first Sinov');
+	await shot('regions-score');
+	// a Sinov question left alone: red edges under 5 s, then the place lights green, "Vaqt tugadi!"
+	await p.go('/learn/uz-regions?mode=test&kind=find&size=5');
+	await p.find('[data-question="1"]');
+	await p.find('.danger.on', 16000);
+	await sleep(1500);
+	await shot('test-low-time');
+	await p.page.waitForFunction(
+		() => document.querySelector('.caption')?.textContent === 'Vaqt tugadi!',
+		{ timeout: 8000 }
+	);
+	if (!(await p.page.$('path.top.correct'))) fail('no green place at the time-out');
+	await sleep(300);
+	await shot('test-time-up');
+	// small regions on a phone: the first tap zooms in, the next one picks
+	await p.go('/learn/uz-regions?mode=learn&kind=find&size=14');
+	await p.find('[data-question="1"]');
+	await sleep(500);
+	const trio = ['andijon-viloyati', 'namangan-viloyati', 'fargona-viloyati'];
+	const before = await widths(trio);
+	await tile('andijon-viloyati');
+	await sleep(600);
+	if (before.filter((w) => w < 40).length >= 2) {
+		const after = await widths(trio);
+		if (await p.page.$('path.top.selected')) fail('a tap among small regions picked one');
+		if (after.some((w) => w < 80)) fail(`zoomed widths ${after.map(Math.round)}`);
+		await shot('regions-zoom');
+	}
+	const target = await asked();
+	await pick('andijon-viloyati');
+	await button(/^tasdiqlash$/i);
+	if (target !== 'andijon-viloyati') {
+		const cap = await p.find('.caption');
+		const box = (await cap.boundingBox())!;
+		const width = p.page.viewport()!.width;
+		if (box.x < 11 || box.x + box.width > width - 11 || box.height > 40)
+			fail(`the caption is cut or wraps: ${JSON.stringify(box)}`);
+		await sleep(600); // the camera frames the real place and the missed one
+		const seen = await p.page.$$eval('path[data-x].wrong, path[data-x].correct', (els) =>
+			els.every((el) => {
+				const r = el.getBoundingClientRect();
+				return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+			})
+		);
+		if (!seen) fail('the missed or the real region is off screen');
+		const red = (await (await p.find('path[data-x].wrong')).boundingBox())!;
+		const capNow = (await cap.boundingBox())!;
+		if (
+			capNow.x < red.x + red.width &&
+			red.x < capNow.x + capNow.width &&
+			capNow.y < red.y + red.height &&
+			red.y < capNow.y + capNow.height
+		)
+			fail('the caption sits on the missed region');
+		await shot('regions-wrong-edge');
+	}
+	await p.go('/learn/uz-districts?mode=learn&kind=find&size=5');
+	const district = await asked();
+	const part = await p.page.$eval('[data-item]', (p) => p.getAttribute('data-part')!);
+	await pick(part);
+	await button(/^tasdiqlash$/i);
+	await p.find(`path[data-x][data-slug="${district}"]`);
+	await sleep(400);
+	await shot('district-second-step');
+	await pick(district);
+	await button(/^tasdiqlash$/i);
+	await p.find('[data-question="2"]');
+	await p.go('/learn/uz-toshkent?mode=learn&kind=name&size=5');
+	const name = await asked();
+	await p.find(`[data-choice="${name}"]`);
+	await sleep(300);
+	await shot('name-it');
+	await p.tap(await p.find(`[data-choice="${name}"]`));
+	await p.find('[data-question="2"]');
+	await p.page.browserContext().close();
+	// the names on a part's map in Russian
+	const ru = new Player(view, 'learn', dir);
+	ru.n = p.n;
+	await ru.open(browser, { sg_lang: 'ru' });
+	await ru.go('/learn?at=buxoro-viloyati');
+	await ru.find('a[href*="uz-buxoro-viloyati?"]');
+	await sleep(600);
+	await ru.shot('learn', 'buxoro-ru');
+	await ru.page.browserContext().close();
+}
+
+const JOURNEYS = { solo, room, places, challenge, missed, shop, s6, learn } as const;
 
 // Every journey makes new guests, and the API allows 30 an hour per address: a full run makes
 // more. On this laptop the limit is cleared first (Redis database 1, local.md §3).
