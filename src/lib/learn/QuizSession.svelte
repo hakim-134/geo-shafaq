@@ -18,7 +18,7 @@
 		type Kind
 	} from './engine.js';
 	import { bestScore, shades } from './progress.js';
-	import { loadArea, type Area } from '#lib/maps/area.js';
+	import { cadastreParts, cadastreTopic, loadArea, type Area } from '#lib/maps/area.js';
 	import { saveAnswer } from './save.js';
 	import MahallaCredit from '#lib/maps/MahallaCredit.svelte'; // KADASTR: result attribution.
 	import Atlas from '#lib/maps/Atlas.svelte';
@@ -42,8 +42,9 @@
 		quiz.card.levels.includes(size) ? size : quiz.card.levels[quiz.card.level]
 	);
 	const two = $derived(quiz.card.steps === 2);
-	// KADASTR: frame every item in the quiz, independent of the current level.
-	const focus = $derived(quiz.card.topic === 'mahallas' ? quiz.items.map((i) => i.id) : undefined);
+	// KADASTR: every level shares the full card’s tiles and ground.
+	const parts = $derived(cadastreParts(base, quiz));
+	let headHeight = $state(0); // KADASTR: allow for a wrapped hint and the source below it.
 	const limit = $derived((kind === 'name' ? 10 : two ? 25 : 15) * 1000);
 	const back = $derived('/learn?at=' + encodeURIComponent(base.slug));
 	const lookup = $derived(Object.fromEntries(quiz.items.map((i) => [i.id, i])));
@@ -155,8 +156,8 @@
 				kind === 'name'
 					? shuffled(
 							neighbours(
-								// KADASTR: a set's own mahallas only, the tiles on its map.
-								district.drawing.shapes.filter((s) => !focus || focus.includes(s.slug)),
+								// KADASTR: the selected set's items only, the tiles on its map.
+								parts?.tiles ?? district.drawing.shapes,
 								asked.id,
 								choiceCount(session.attempts, levelSize)
 							)
@@ -256,7 +257,11 @@
 		<!-- KADASTR: attribute the result map directly below its borders. -->
 		<div>
 			<div class="mini">
-				<PlaceInParent parent={base.slug} mahallaMap={base.credit} shades={shades(items, two)} />
+				<PlaceInParent
+					parent={base.slug}
+					cadastreMap={cadastreTopic(quiz.card.topic)}
+					shades={shades(items, two)}
+				/>
 			</div>
 			{#if base.credit}<MahallaCredit />{/if}
 		</div>
@@ -298,10 +303,10 @@
 	</main>
 {:else}
 	<main class="play">
-		<!-- KADASTR: the quiz supplies its full set: the camera's focus and the only tiles. -->
+		<!-- KADASTR: only the quiz’s own places accept answers. -->
 		<Atlas
 			{area}
-			{focus}
+			{parts}
 			colors={phase === 'cheer' ? shades(items, two) : gold}
 			asked={kind === 'name' && phase === 'ask' ? target : ''}
 			onanswer={kind === 'find' && phase === 'ask' ? submit : undefined}
@@ -314,11 +319,12 @@
 			{caption}
 			shine={phase === 'cheer'}
 			reset={question}
+			headroom={base.credit ? headHeight + 8 : 0}
 			foot={phase === 'cheer' ? 24 : kind === 'find' ? 86 : Math.ceil(choices.length / 2) * 64 + 78}
 		/>
 		<div class="danger" class:on={low} aria-hidden="true"></div>
 		<a class="cap exit" href={back} aria-label={t('close')}>×</a>
-		<div class="head">
+		<div class="head" bind:clientHeight={headHeight}>
 			{#if playing && item}<div
 					class="cap pill"
 					data-item={item.id}
@@ -327,7 +333,10 @@
 					aria-live="polite"
 				>
 					<b use:fitWords={prompt}>{prompt}</b>
-					{#if two && kind === 'find'}<small>{t(partStep ? 'quizFirst' : 'quizThen')}</small>{/if}
+					<!-- KADASTR: the name linking a mahalla and its mavze is part of the learning question. -->
+					{#if two && kind === 'find'}<small>{t(partStep ? 'quizFirst' : 'quizThen')}</small>
+					{:else if phase === 'ask' && mode === 'learn' && item.hint}<small>{tx(item.hint)}</small
+						>{/if}
 					{#if mode === 'test'}<i class:low style:width="{(remaining / limit) * 100}%"></i>{/if}
 				</div>
 			{:else if phase !== 'cheer'}<div class="cap pill">
@@ -383,7 +392,6 @@
 	.cap {
 		border-radius: 999px;
 	}
-	.head,
 	.exit,
 	.score {
 		top: max(12px, env(safe-area-inset-top));
@@ -391,11 +399,15 @@
 	/* the question at the top, between the way out and the score; under it a quiet line
 	   (KADASTR: the source of the mahalla borders) */
 	.head {
-		left: 12px;
-		right: 12px;
-		display: grid;
-		justify-items: center;
-		gap: 6px;
+		top: 0;
+		padding-top: max(12px, env(safe-area-inset-top));
+		left: 64px;
+		right: 64px;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 8px;
+		text-align: center;
 		pointer-events: none;
 	}
 	.head > :global(*) {
@@ -404,8 +416,7 @@
 	.pill {
 		position: relative;
 		width: max-content;
-		max-width: calc(100% - 104px);
-		text-align: center;
+		max-width: 100%;
 		display: grid;
 		gap: 2px;
 		overflow: hidden;

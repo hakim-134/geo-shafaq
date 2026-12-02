@@ -6,6 +6,9 @@ const uz = {
 	quizRegions: 'Viloyatlar',
 	quizAll: 'Barcha tumanlar',
 	quizDistricts: '{place} tumanlari',
+	quizMavzes: '{place} mavzelari', // KADASTR: district mavze quiz title.
+	mahallas: 'Mahallalar', // KADASTR: district quiz switch.
+	mavzes: 'Mavzelar', // KADASTR: district quiz switch.
 	quizMahallas: '{place} mahallalari', // KADASTR: district quiz title.
 	mahallaSet: '{place}', // KADASTR: the switch between a district and a set inside it.
 	mahallaCredit: 'Mahalla chegaralari: SOATO ochiq to‘plami (CC BY 4.0)', // KADASTR: map attribution.
@@ -431,6 +434,9 @@ const en: Dict = {
 	quizRegions: 'Regions',
 	quizAll: 'All districts',
 	quizDistricts: 'Districts of {place}',
+	quizMavzes: 'Mavzes of {place}', // KADASTR: district mavze quiz title.
+	mahallas: 'Mahallas', // KADASTR: district quiz switch.
+	mavzes: 'Mavzes', // KADASTR: district quiz switch.
 	quizMahallas: 'Mahallas of {place}', // KADASTR: district quiz title.
 	mahallaSet: '{place}', // KADASTR: the switch between a district and a set inside it.
 	mahallaCredit: 'Mahalla borders: the open SOATO set (CC BY 4.0)', // KADASTR: map attribution.
@@ -838,6 +844,9 @@ const ru: Dict = {
 	quizRegions: 'Области',
 	quizAll: 'Все районы',
 	quizDistricts: 'Районы: {place}',
+	quizMavzes: 'Кварталы: {full}', // KADASTR: district mavze quiz title.
+	mahallas: 'Махалли', // KADASTR: district quiz switch.
+	mavzes: 'Кварталы', // KADASTR: district quiz switch.
 	quizMahallas: 'Махалли: {full}', // KADASTR: district quiz title; the full name, as "Районы: …" (an adjective alone reads oddly).
 	mahallaSet: '{full}', // KADASTR: the switch; the full name, as in the title ("Кибрайский район").
 	mahallaCredit: 'Границы махаллей: открытый набор SOATO (CC BY 4.0)', // KADASTR: map attribution.

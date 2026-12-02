@@ -1,6 +1,7 @@
 // KADASTR: the server's frame can extend beyond the district's administrative outline.
 import { expect, it, vi } from 'vitest';
-import { CITY, REGION, frameBox, loadArea } from './area.js';
+import type { Schemas } from '#lib/api/client.js';
+import { CITY, REGION, cadastreParts, cadastreTopic, frameBox, loadArea } from './area.js';
 
 const get = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/client.js', () => ({
@@ -18,29 +19,39 @@ it('places a mahalla frame in an offset parent with independent axis scales', ()
 	).toEqual({ x: 38, y: 77.5, w: 26, h: 24 });
 });
 
-// KADASTR: Qibray's frame is in the region drawing with Tashkent city inside its hole.
-it('uses the browse parent, keeps its entire ground, and shares the drawing across visits', async () => {
-	const district = 'qibray-tumani';
-	const shape = (slug: string) => ({
-		slug,
-		d: 'M40 70L240 70L240 160Z',
-		label: { slug, x: 80, y: 90 }
-	});
-	const ground = [shape(district), shape(CITY)];
-	const name = { uz: 'Abay mahallasi', ru: 'махалля Абай', en: 'Abay mahalla' };
-	const drawing = {
-		slug: district,
-		width: 1000,
-		height: 500,
-		at: { x: -10, y: 25, w: 130, h: 80 },
-		shapes: [{ ...shape('mahalla-1'), name }]
-	};
-	const responses: Record<string, unknown> = {
-		['/v1/places/' + district]: {
-			path: [{ slug: REGION }],
-			place: { name: { uz: 'Qibray tumani' } }
+const shape = (slug: string) => ({
+	slug,
+	d: 'M40 70L240 70L240 160Z',
+	label: { slug, x: 80, y: 90 }
+});
+const ground = [shape('qibray-tumani'), shape(CITY)];
+
+function districtQuiz(
+	area: string,
+	topic: 'mahallas' | 'mavzes',
+	ids: string[],
+	set?: string
+): Schemas['Quiz'] {
+	const name = (uz: string) => ({ uz, ru: uz, en: uz });
+	return {
+		card: {
+			id: topic + '-' + (set?.toLowerCase() ?? area),
+			area,
+			topic,
+			name: set ? name(set) : undefined,
+			steps: 1,
+			count: ids.length,
+			known: 0,
+			levels: [ids.length],
+			level: 0,
+			bests: []
 		},
-		['/v1/places/' + district + '/mahallas']: drawing,
+		items: ids.map((id) => ({ id, name: name(id), known: false }))
+	};
+}
+
+function mockPlaces(places: Record<string, unknown>) {
+	const responses: Record<string, unknown> = {
 		['/v1/places/' + REGION]: { place: { name: {} }, children: [] },
 		['/v1/places/' + CITY + '/face']: {
 			frame: { slug: REGION },
@@ -49,16 +60,37 @@ it('uses the browse parent, keeps its entire ground, and shares the drawing acro
 			shapes: ground,
 			name: {}
 		},
-		'/v1/places/uzbekistan/map': { width: 1000, height: 500, shapes: [shape(REGION)] }
+		'/v1/places/uzbekistan/map': { width: 1000, height: 500, shapes: [shape(REGION)] },
+		...places
 	};
-	get.mockImplementation(async (route, { params }) => {
+	get.mockClear().mockImplementation(async (route, { params }) => {
 		const key = route.replace('{slug}', params.path.slug);
 		if (!(key in responses)) throw new Error(key);
 		return responses[key];
 	});
+}
+
+// KADASTR: Qibray's frame is in the region drawing with Tashkent city inside its hole.
+it('uses the browse parent, keeps its entire ground, and shares the drawing across visits', async () => {
+	const district = 'qibray-tumani';
+	const name = { uz: 'Abay mahallasi', ru: 'махалля Абай', en: 'Abay mahalla' };
+	const drawing = {
+		slug: district,
+		width: 1000,
+		height: 500,
+		at: { x: -10, y: 25, w: 130, h: 80 },
+		shapes: [{ ...shape('mahalla-1'), name }]
+	};
+	mockPlaces({
+		['/v1/places/' + district]: {
+			path: [{ slug: REGION }],
+			place: { name: { uz: 'Qibray tumani' } }
+		},
+		['/v1/places/' + district + '/mahallas']: drawing
+	});
 	const [browse, quiz] = await Promise.all([
-		loadArea(district, true, { mahallas: true }),
-		loadArea(district, false, { mahallas: true })
+		loadArea(district, true, 'mahallas'),
+		loadArea(district, false, 'mahallas')
 	]);
 	expect(browse).toMatchObject({
 		up: REGION,
@@ -70,5 +102,74 @@ it('uses the browse parent, keeps its entire ground, and shares the drawing acro
 		surround: ground
 	});
 	expect(quiz).toEqual(browse);
+	for (const set of [undefined, 'Salar']) {
+		expect(
+			cadastreParts(browse, districtQuiz(district, 'mahallas', ['mahalla-1'], set))?.focusTiles
+		).toBe(true);
+	}
 	expect(get.mock.calls.filter(([path]) => path.endsWith('/mahallas'))).toHaveLength(1);
+});
+
+// KADASTR: switching cards in one district keeps each drawing and its hints separate.
+it('loads mahallas and mavzes in the same frame and caches each drawing for the quiz', async () => {
+	const district = 'chilonzor-tumani';
+	const translated = (uz: string, ru: string, en: string) => ({ uz, ru, en });
+	const mahalla = translated('Qatortol mahallasi', 'махалля Катартал', 'Qatortol mahalla');
+	const mavze = translated('Chilonzor-9', 'Чиланзар-9', 'Chilonzor-9');
+	const members = translated(
+		'Qatortol va Cho‘ponota mahallalari',
+		'Махалли Катартал и Чупонота',
+		'Qatortol and Cho‘ponota mahallas'
+	);
+	const frame = { width: 100, height: 100, at: { x: 10, y: 20, w: 50, h: 60 } };
+	mockPlaces({
+		['/v1/places/' + district]: { path: [{ slug: CITY }], place: { name: {} } },
+		['/v1/places/' + district + '/mahallas']: {
+			...frame,
+			shapes: [
+				{ ...shape('mahalla-1'), name: mahalla, hint: mavze },
+				{ ...shape('mahalla-2'), name: { uz: 'Boshqa mahalla' } }
+			]
+		},
+		['/v1/places/' + district + '/mavzes']: {
+			...frame,
+			shapes: [
+				{ ...shape('mavze-chilonzor-9'), name: mavze, hint: members },
+				{ ...shape('mahalla-2'), name: { uz: 'Boshqa mahalla' } }
+			]
+		},
+		['/v1/places/' + CITY]: { place: { name: {} }, children: [] },
+		['/v1/places/' + CITY + '/map']: { ...frame, shapes: [shape(district)] }
+	});
+	const [mahallas, mavzes, quiz] = await Promise.all([
+		loadArea(district, true, cadastreTopic('mahallas')),
+		loadArea(district, true, cadastreTopic('mavzes')),
+		loadArea(district, false, cadastreTopic('mavzes'))
+	]);
+	expect(mahallas.hints?.['mahalla-1']).toEqual(mavze);
+	expect(mahallas.hints?.['mahalla-2']).toBeUndefined();
+	expect(mavzes).toMatchObject({
+		up: CITY,
+		credit: true,
+		box: mahallas.box,
+		surround: mahallas.surround,
+		names: { 'mavze-chilonzor-9': mavze },
+		hints: { 'mavze-chilonzor-9': members }
+	});
+	expect(quiz.drawing).toBe(mavzes.drawing);
+	const card = districtQuiz(district, 'mavzes', ['mavze-chilonzor-9']);
+	for (const area of [mavzes, quiz]) {
+		expect(cadastreParts(area, card)).toMatchObject({
+			tiles: [{ slug: 'mavze-chilonzor-9' }],
+			ground: [{ slug: 'mahalla-2' }],
+			focusTiles: false
+		});
+	}
+	expect(
+		cadastreParts(mahallas, districtQuiz(district, 'mahallas', ['mahalla-1', 'mahalla-2']))
+	).toMatchObject({
+		ground: [],
+		focusTiles: false
+	});
+	expect(get.mock.calls.filter(([path]) => path.endsWith('/mavzes'))).toHaveLength(1);
 });

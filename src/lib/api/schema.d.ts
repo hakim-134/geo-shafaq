@@ -548,7 +548,9 @@ export interface paths {
          *
          *     KADASTR (decision 0023): a mahalla's id (`mahalla-<ref>`, as a quiz item names it) is
          *     a slug here too: its district's mahallas, drawn as `/v1/places/{district}/mahallas`
-         *     draws them, with it filled (`kind` `mahalla`, `frame` the district).
+         *     draws them, with it filled (`kind` `mahalla`, `frame` the district). A mavze's id
+         *     (`mavze-<key>`, decision 0031) likewise: its district's mavzes, as
+         *     `/v1/places/{district}/mavzes` draws them, with it filled (`kind` `mavze`).
          */
         get: operations["getPlaceFace"];
         put?: never;
@@ -575,6 +577,35 @@ export interface paths {
          *     changes, so it is cached a day.
          */
         get: operations["getMahallaMap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/places/{slug}/mavzes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * KADASTR: a district's mavzes drawn in one frame (decision 0031).
+         * @description A mavze (Chilonzor-9, Yunusobod-4, Qoraqamish-2/1: the name people use in daily life)
+         *     is a group of 1–3 whole mahallas. Which mahallas make which mavze comes from the
+         *     mavze names in OpenStreetMap's house addresses (© OpenStreetMap contributors, ODbL);
+         *     its shape is its mahallas joined, so it rests on the cadastre's borders (KADASTR,
+         *     decision 0023). Drawn as `/v1/places/{district}/mahallas` draws mahallas, in the same
+         *     frame (`at`, width, height); a mavze's shape has `slug` `mavze-<key>` and its `hint`
+         *     names its mahallas. The district's mahallas in no mavze are in it too, as they are in the
+         *     mahalla drawing (`mahalla-<ref>`, no `hint`): the district stays whole, and the game
+         *     draws them as plain ground, not as answers (the quiz asks only its items). Only
+         *     districts that have mavzes answer; any other place is 404. Cached a day.
+         */
+        get: operations["getMavzeMap"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1203,13 +1234,13 @@ export interface components {
             quizzes: components["schemas"]["QuizCard"][];
         };
         QuizCard: {
-            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mahallas-salar`. */
+            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mahallas-salar`, `mavzes-<district slug>`. */
             id: string;
             /**
-             * @description What it asks, for the game to name it (with `area`'s name, or `name`). `mahallas` (KADASTR, decision 0023): a district's mahallas, drawn by `/v1/places/{area}/mahallas`.
+             * @description What it asks, for the game to name it (with `area`'s name, or `name`). `mahallas` (KADASTR, decision 0023): a district's mahallas, drawn by `/v1/places/{area}/mahallas`. `mavzes` (KADASTR, decision 0031): a district's mavzes, drawn by `/v1/places/{area}/mavzes`; a district has one only when it has 3 or more.
              * @enum {string}
              */
-            topic: "regions" | "districts" | "all-districts" | "mahallas";
+            topic: "regions" | "districts" | "all-districts" | "mahallas" | "mavzes";
             /** @description The place whose map it plays on (`uzbekistan` for regions and all-districts, the part for districts, the district for mahallas); also the quiz's face. */
             area: string;
             /** @description The quiz's own name, when it asks only some of its area's places: "Salar", whose 9 mahallas play on Qibray's map (the owner's home, P1111 3.3). */
@@ -1249,6 +1280,8 @@ export interface components {
             /** @description Two steps only. The part of the country it lies in (its shape on the country's drawing); the item is drawn in `/v1/places/{part}/map`. */
             part?: string;
             known: boolean;
+            /** @description Decision 0031, the bridge from the name people know to the one they don't: for a mahalla in a mavze, the mavze's name ("Chilonzor-9"); for a mavze, its mahallas ("Qatortol va Cho‘ponota mahallalari"). Absent when there is none. The game shows it while learning (O‘rganish), not in Sinov. */
+            hint?: components["schemas"]["Text"];
         };
         QuizAnswers: {
             answers: components["schemas"]["QuizAnswer"][];
@@ -1709,15 +1742,17 @@ export interface components {
         };
         MahallaShape: {
             /**
-             * @description The mahalla's id, `mahalla-<ref>` (`ref`: the source's own id, SOATO's for now): the quiz item's id, and its face's slug.
+             * @description The mahalla's id, `mahalla-<ref>` (`ref`: the source's own id, SOATO's for now), or in a mavze drawing the mavze's, `mavze-<key>`: the quiz item's id, and its face's slug.
              * @example mahalla-2611012
              */
             slug: string;
             /** @description The SVG path. */
             d: string;
             label: components["schemas"]["PlaceMapPoint"];
-            /** @description "Abay mahallasi", "махалля Абай", "Abay mahalla". */
+            /** @description "Abay mahallasi", "махалля Абай", "Abay mahalla"; in a mavze drawing the mavze's name ("Chilonzor-9", "Чиланзар-9"). */
             name: components["schemas"]["Text"];
+            /** @description As a quiz item's `hint` (decision 0031); the game shows it beside the name when the shape is tapped. Absent when there is none. */
+            hint?: components["schemas"]["Text"];
         };
         Frame: {
             /** Format: double */
@@ -1738,10 +1773,10 @@ export interface components {
             /** @example jondor-tumani */
             slug: string;
             /**
-             * @description `mahalla`: KADASTR (decision 0023), a mahalla in its district.
+             * @description `mahalla`: KADASTR (decision 0023), a mahalla in its district. `mavze`: KADASTR (decision 0031), a mavze in its district's mavze drawing.
              * @enum {string}
              */
-            kind: "country" | "region" | "district" | "city" | "mahalla";
+            kind: "country" | "region" | "district" | "city" | "mahalla" | "mavze";
             name: components["schemas"]["Text"];
             /** @description The place whose parts are drawn: the parent (Buxoro viloyati round Jondor), the region round a city under the country (Toshkent viloyati round Tashkent), the place itself when `whole`. */
             frame: components["schemas"]["PlaceRef"];
@@ -2922,6 +2957,29 @@ export interface operations {
         };
     };
     getMahallaMap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The drawing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MahallaMap"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getMavzeMap: {
         parameters: {
             query?: never;
             header?: never;

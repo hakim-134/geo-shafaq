@@ -5,7 +5,7 @@
 	import { COUNTRY } from '#lib/maps/picks.js';
 	import { shortName } from '#lib/maps/progress.js';
 	import { t, tx } from '#lib/i18n/index.svelte.js';
-	import { bounds, CITY, REGION, type Area } from './area.js';
+	import { bounds, CITY, REGION, type Area, type cadastreParts } from './area.js';
 
 	// The shared atlas for Play, Friends and Learn. Browsing opens parts in place and selects
 	// leaves. The city is reached through its region. Quizzes keep the administrative areas
@@ -14,7 +14,7 @@
 		area,
 		browse = false,
 		enter = [], // KADASTR: districts with a mahalla quiz on Learn.
-		focus, // KADASTR: a mahalla card's own places, on Learn and in its quiz.
+		parts, // KADASTR: a district card's tiles and ground.
 		onpick,
 		onnavigate,
 		onanswer,
@@ -28,14 +28,16 @@
 		right = '',
 		focusCorrection = true,
 		caption = '',
+		captionHint = '', // KADASTR: the linked place names in a Learn tap bubble.
 		shine = false,
 		reset = 0,
+		headroom = 0, // KADASTR: measured question and credit.
 		foot = 54
 	}: {
 		area: Area;
 		browse?: boolean;
 		enter?: string[]; // KADASTR: browse destinations.
-		focus?: string[]; // KADASTR: the camera and the tiles of a mahalla card.
+		parts?: ReturnType<typeof cadastreParts>; // KADASTR: Learn and quiz maps.
 		onpick?: (slug: string) => void;
 		onnavigate?: (slug: string) => void;
 		onanswer?: (slug: string) => void;
@@ -49,8 +51,10 @@
 		right?: string;
 		focusCorrection?: boolean;
 		caption?: string;
+		captionHint?: string; // KADASTR: optional second part of the caption.
 		shine?: boolean;
 		reset?: number;
+		headroom?: number; // KADASTR: keep the drawing clear of the whole quiz header.
 		foot?: number;
 	} = $props();
 
@@ -59,7 +63,7 @@
 	type Rect = Point & { w: number; h: number };
 	const uid = $props.id();
 	const TOP = 68; // the pill over a quiz map
-	const head = $derived(TOP + (area.credit ? 18 : 0)); // KADASTR: the source under the pill.
+	const head = $derived(Math.max(headroom, TOP + (area.credit ? 18 : 0))); // KADASTR: the source under the pill.
 	let width = $state(0),
 		height = $state(0);
 	let svg: SVGSVGElement;
@@ -74,15 +78,8 @@
 	const cameraAt = $derived(`translate(${camera.x} ${camera.y}) scale(${camera.k})`);
 	const sx = $derived(box.w / area.drawing.width),
 		sy = $derived(box.h / area.drawing.height);
-	// KADASTR: a set inside a district (Salar in Qibray) keeps only its own mahallas as tiles;
-	// the district's others lie under them as ground, as the neighbours round a district do.
-	const own = $derived.by(() => {
-		const kept = focus ? area.drawing.shapes.filter((s) => focus.includes(s.slug)) : [];
-		return kept.length ? kept : area.drawing.shapes;
-	});
-	const ground = $derived(
-		own === area.drawing.shapes ? [] : area.drawing.shapes.filter((s) => !own.includes(s))
-	); // KADASTR: the rest of the district.
+	// KADASTR: only the selected quiz's places are tiles.
+	const own = $derived(parts?.tiles ?? area.drawing.shapes);
 	const tiles = $derived(
 		own.map((shape) => {
 			// Measure the main piece for crowding and camera focus.
@@ -109,7 +106,7 @@
 			h: Math.max(...rects.map((r) => r.y + r.h)) - y
 		};
 	}
-	const rest = $derived(focus ? union(tiles.map((t) => t.main)) : box);
+	const rest = $derived(parts?.focusTiles && tiles.length ? union(tiles.map((t) => t.main)) : box);
 	const home = $derived.by(() => {
 		const top = browse ? 12 : head,
 			bottom = browse ? 12 + (area.credit ? 18 : 0) : foot; // KADASTR: the source on Learn.
@@ -285,7 +282,7 @@
 		return placed;
 	});
 
-	// The bubble sits above or below the shape it is about, whole and on one line, never on it;
+	// The bubble sits above or below the shape it is about, whole, never on it;
 	// where both have room, on the side that hides fewer names.
 	const anchor = $derived(tiles.find((s) => s.slug === (wrong || selected || correct || asked)));
 	const bubble = $derived.by(() => {
@@ -421,17 +418,20 @@
 		if (!pointers.delete(e.pointerId) || dragged || !interactive) return;
 		const p = local(e);
 		if (performance.now() - zoomStarted <= 350) return;
+		const hit = document.elementFromPoint(e.clientX, e.clientY);
+		// KADASTR: tapping plain district ground must not select a nearby mavze.
+		if (hit?.closest('.district-ground')) {
+			lastTap = undefined;
+			return;
+		}
 		if (crowded(p) && zoomAt(p)) {
 			zoomStarted = performance.now();
 			lastTap = undefined;
 			return;
 		}
-		const hit = document
-			.elementFromPoint(e.clientX, e.clientY)
-			?.closest('[data-slug]')
-			?.getAttribute('data-slug');
-		if (hit) {
-			tap(hit);
+		const slug = hit?.closest('[data-slug]')?.getAttribute('data-slug');
+		if (slug) {
+			tap(slug);
 			return;
 		}
 		let nearest = '',
@@ -510,8 +510,11 @@
 					{#each area.surround as s (s.slug)}<path d={s.d} />{/each}
 				</g>
 				<!-- KADASTR: the district's mahallas outside the card's set: ground, never a tile. -->
-				{#if ground.length}<g transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})">
-						{#each ground as s (s.slug)}<path d={s.d} />{/each}
+				{#if parts?.ground.length}<g
+						class:district-ground={!parts.focusTiles}
+						transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
+					>
+						{#each parts.ground as s (s.slug)}<path d={s.d} />{/each}
 					</g>{/if}
 			</g>
 		{/if}
@@ -566,10 +569,13 @@
 	</svg>
 	{#if caption && anchor}<span
 			class="cap caption"
+			class:hinted={!!captionHint}
 			bind:clientWidth={captionWidth}
 			bind:clientHeight={captionHeight}
 			style:left="{bubble?.x ?? 0}px"
-			style:top="{bubble?.y ?? 0}px">{caption}</span
+			style:top="{bubble?.y ?? 0}px"
+			>{#if captionHint}<strong>{caption}</strong><small>{captionHint}</small
+				>{:else}{caption}{/if}</span
 		>{/if}
 	<!-- KADASTR: a district’s up destination is its parent. -->
 	{#if inside && onnavigate}<button
@@ -637,6 +643,10 @@
 		animation: fade-land 0.36s var(--out);
 		opacity: 0.18;
 		pointer-events: none;
+	}
+	/* KADASTR: identify taps on the district's plain ground before checking for near misses. */
+	.district-ground path {
+		pointer-events: fill;
 	}
 	.outlined {
 		stroke: var(--outline);
@@ -739,5 +749,23 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		pointer-events: none;
+	}
+	/* KADASTR: the name over its hint; as wide as the map allows, so a long hint takes two lines,
+	   not a tall column (Chilonzor-19's three mahallas). */
+	.caption.hinted {
+		width: max-content;
+		max-width: min(340px, calc(100% - 24px));
+		white-space: normal;
+		text-align: center;
+		text-wrap: balance;
+		border-radius: var(--r-s);
+	}
+	.caption strong,
+	.caption small {
+		display: block;
+	}
+	.caption small {
+		overflow-wrap: break-word;
+		font-size: 12px;
 	}
 </style>

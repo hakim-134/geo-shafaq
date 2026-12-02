@@ -12,7 +12,7 @@
 	import { getQuiz } from '#lib/learn/save.js';
 	import { shades, bestScore } from '#lib/learn/progress.js';
 	import { shortName } from '#lib/maps/progress.js'; // KADASTR: compact quiz titles.
-	import { CITY, loadArea, type Area } from '#lib/maps/area.js';
+	import { CITY, cadastreParts, cadastreTopic, loadArea, type Area } from '#lib/maps/area.js';
 
 	let topic = $state(load('learn_topic', 'regions') === 'districts' ? 'districts' : 'regions');
 	let kind = $state(load('learn_kind', 'find') === 'name' ? 'name' : 'find');
@@ -31,12 +31,20 @@
 	let mahallaChoice = $state(load('learn_mahalla_quiz', ''));
 	const mahallaCards = $derived(catalog.filter((c) => c.topic === 'mahallas'));
 	const enter = $derived(mahallaCards.map((c) => c.area));
-	const sets = $derived(
-		mahallaCards.filter((c) => c.area === at).sort((a, b) => Number(!!a.name) - Number(!!b.name))
-	);
+	const sets = $derived([
+		...mahallaCards
+			.filter((c) => c.area === at)
+			.sort((a, b) => Number(!!a.name) - Number(!!b.name)),
+		...catalog.filter((c) => c.area === at && c.topic === 'mavzes')
+	]);
+	// KADASTR: districts with mavzes switch by topic. Qibray switches by place.
+	const hasMavzes = $derived(sets.some((c) => c.topic === 'mavzes'));
 	// KADASTR: Russian names a district in full where its short name is an adjective.
-	const setName = (c: Schemas['QuizCard'], a: Area, key: 'mahallaSet' | 'quizMahallas') =>
-		t(key, { place: tx(c.name) || shortName(tx(a.name)), full: tx(c.name) || tx(a.name) });
+	const setName = (
+		c: Schemas['QuizCard'],
+		a: Area,
+		key: 'mahallaSet' | 'quizMahallas' | 'quizMavzes'
+	) => t(key, { place: tx(c.name) || shortName(tx(a.name)), full: tx(c.name) || tx(a.name) });
 	const card = $derived(
 		sets.find((c) => c.id === mahallaChoice) ??
 			sets[0] ??
@@ -72,8 +80,8 @@
 		let live = true;
 		failed = false;
 		peek = '';
-		// KADASTR: only mahalla cards use the cadastre drawing.
-		Promise.all([loadArea(c.area, true, { mahallas: c.topic === 'mahallas' }), getQuiz(c.id)]).then(
+		// KADASTR: each district card loads its own drawing.
+		Promise.all([loadArea(c.area, true, cadastreTopic(c.topic)), getQuiz(c.id)]).then(
 			([a, q]) => {
 				if (live) {
 					area = a;
@@ -89,8 +97,8 @@
 			live = false;
 		};
 	});
-	// KADASTR: a mahalla card's map rests on its own mahallas; the district's others are ground.
-	const focus = $derived(quiz?.card.topic === 'mahallas' ? quiz.items.map((i) => i.id) : undefined);
+	// KADASTR: use the same tiles and camera here as in the quiz.
+	const parts = $derived(area && quiz ? cadastreParts(area, quiz) : undefined);
 	const best = $derived(quiz?.card.bests.find((b) => b.size === size));
 	const step = $derived(quiz ? quiz.card.levels.indexOf(size) : -1);
 	const stepKnown = $derived(!!quiz && quiz.items.slice(0, size).every((i) => i.known));
@@ -103,8 +111,10 @@
 	function tap(slug: string) {
 		clearTimeout(timer);
 		peek = slug;
-		timer = setTimeout(() => (peek = ''), 2000);
+		// KADASTR: allow time to read both names.
+		timer = setTimeout(() => (peek = ''), captionHint ? 4000 : 2000);
 	}
+	const captionHint = $derived(tx(area?.hints?.[peek])); // KADASTR: the tapped shape’s bridge.
 	// KADASTR: a city district still awaiting borders shows its usual name bubble with the notice.
 	const caption = $derived(
 		area?.slug === CITY && peek && !enter.includes(peek)
@@ -119,17 +129,18 @@
 	<GameBar />
 	<main class="picker-layout">
 		<div class="atlas">
-			<!-- KADASTR: enter only districts with mahalla cards; a mahalla card focuses its own. -->
+			<!-- KADASTR: enter only districts with mahalla cards. -->
 			{#if area}<Atlas
 					{area}
 					{enter}
-					{focus}
+					{parts}
 					browse
 					onpick={quiz ? tap : undefined}
 					onnavigate={quiz ? explore : undefined}
 					colors={quiz ? shades(quiz.items, quiz.card.steps === 2) : {}}
 					selected={peek}
 					{caption}
+					{captionHint}
 				/>{/if}
 		</div>
 		<div class="side">
@@ -151,8 +162,8 @@
 									}}>{t(v === 'regions' ? 'quizRegions' : 'quizAll')}</button
 								>{/each}
 						</div>
-					{:else if quiz.card.topic === 'mahallas'}
-						<!-- KADASTR: district and named subset share a map, each with its own quiz. -->
+					{:else if area.credit}
+						<!-- KADASTR: switch between district quizzes in place. -->
 						{#if sets.length > 1}
 							<div class="segmented">
 								{#each sets as c (c.id)}
@@ -161,12 +172,21 @@
 										onclick={() => {
 											mahallaChoice = c.id;
 											save('learn_mahalla_quiz', c.id);
-										}}>{setName(c, area, 'mahallaSet')}</button
+										}}
+										>{hasMavzes
+											? t(c.topic === 'mavzes' ? 'mavzes' : 'mahallas')
+											: setName(c, area, 'mahallaSet')}</button
 									>
 								{/each}
 							</div>
 						{/if}
-						<h1 class="d">{setName(quiz.card, area, 'quizMahallas')}</h1>
+						<h1 class="d">
+							{setName(
+								quiz.card,
+								area,
+								quiz.card.topic === 'mavzes' ? 'quizMavzes' : 'quizMahallas'
+							)}
+						</h1>
 					{:else}<h1 class="d">{t('quizDistricts', { place: tx(area.name) })}</h1>{/if}
 					<p>
 						{t('quizKnown', {

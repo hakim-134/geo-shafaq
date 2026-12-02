@@ -29,14 +29,16 @@
 		return got;
 	}
 
-	// KADASTR: the atlas and result picture share the district's cached mahalla drawing.
-	const mahallas = new Map<string, Promise<Schemas['MahallaMap']>>();
-	export function mahallaDrawing(slug: string) {
-		let got = mahallas.get(slug);
+	// KADASTR: the atlas and the result share each district drawing, cached by topic.
+	export type CadastreTopic = 'mahallas' | 'mavzes';
+	const cadastreMaps = new Map<string, Promise<Schemas['MahallaMap']>>();
+	export function cadastreDrawing(slug: string, topic: CadastreTopic) {
+		const key = `${slug}/${topic}`;
+		let got = cadastreMaps.get(key);
 		if (!got) {
-			got = call(api().GET('/v1/places/{slug}/mahallas', { params: { path: { slug } } }));
-			got.catch(() => mahallas.delete(slug));
-			mahallas.set(slug, got);
+			got = call(api().GET(`/v1/places/{slug}/${topic}`, { params: { path: { slug } } }));
+			got.catch(() => cadastreMaps.delete(key));
+			cadastreMaps.set(key, got);
 		}
 		return got;
 	}
@@ -126,7 +128,7 @@
 	let {
 		place,
 		parent,
-		mahallaMap = false, // KADASTR: draw the district’s mahallas on a result.
+		cadastreMap, // KADASTR: draw the selected district set on a result.
 		fill = [],
 		whole = false,
 		marks = [],
@@ -139,7 +141,7 @@
 	}: {
 		place?: string;
 		parent?: string;
-		mahallaMap?: boolean; // KADASTR: mahalla result map.
+		cadastreMap?: CadastreTopic; // KADASTR: district result map.
 		fill?: string[];
 		whole?: boolean;
 		marks?: string[];
@@ -169,10 +171,9 @@
 		const lit = fillKey ? fillKey.split(',') : [];
 		const all = whole;
 		const cut = trim;
-		// KADASTR: the same parent can have two different drawings.
-		const useMahallas = mahallaMap;
-		const now = () =>
-			slug === place && from === parent && key === markKey && useMahallas === mahallaMap;
+		// KADASTR: the same district has different drawings for different quizzes.
+		const topic = cadastreMap;
+		const now = () => slug === place && from === parent && key === markKey && topic === cadastreMap;
 		if (slug) {
 			placeFace(slug).then(
 				(f) => {
@@ -192,8 +193,8 @@
 			);
 		} else if (from) {
 			// KADASTR: the cadastre drawing has the same paths and no point marks.
-			const request = useMahallas
-				? mahallaDrawing(from).then((d) => ({ ...d, marks: [] }))
+			const request = topic
+				? cadastreDrawing(from, topic).then((d) => ({ ...d, marks: [] }))
 				: placeDrawing(from, key ? key.split(',') : []);
 			request.then(
 				(d) => {
@@ -205,6 +206,8 @@
 	});
 
 	const drawing = $derived(shown?.drawing ?? null);
+	// KADASTR: the result shades every quiz item (including ones at zero). Other mahallas are ground.
+	const isGround = (slug: string) => cadastreMap === 'mavzes' && !Object.hasOwn(shades, slug);
 	const lit = (slug: string) => !!shown && (shown.whole || shown.lit.includes(slug));
 
 	// the frame: the box of the parts, or for a circle the smallest circle around the box's
@@ -319,13 +322,14 @@
 			     half shows round the whole shape (and round a hole that nothing fills) -->
 			<g class="out">
 				{#each drawing.shapes as s (s.slug)}
-					<path d={s.d} />
+					{#if !isGround(s.slug)}<path d={s.d} />{/if}
 				{/each}
 			</g>
 			{#each drawing.shapes as s (s.slug)}
 				<path
 					d={s.d}
 					class="part"
+					class:ground={isGround(s.slug)}
 					style:fill={lit(s.slug) ? 'var(--_on)' : (shade(s.slug) ?? 'var(--_tile)')}
 				/>
 			{/each}
@@ -385,6 +389,10 @@
 	.part {
 		stroke: var(--_seam);
 		stroke-width: var(--w-seam);
+	}
+	/* KADASTR: quiet seams on the mahallas outside the mavze quiz. */
+	.part.ground {
+		opacity: 0.18;
 	}
 	.edge {
 		fill: none;

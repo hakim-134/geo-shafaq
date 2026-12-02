@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { getQuiz } from '#lib/learn/save.js';
-	import { loadArea } from '#lib/maps/area.js';
+	import { cadastreTopic, loadArea } from '#lib/maps/area.js';
 	import QuizSession from '#lib/learn/QuizSession.svelte';
 	import type { Mode } from '#lib/learn/engine.js';
 	let run = $state(0);
@@ -12,10 +12,10 @@
 	const kind = $derived(page.url.searchParams.get('kind') === 'name' ? 'name' : 'find');
 	async function load(slug: string) {
 		const quiz = await getQuiz(slug);
-		// KADASTR: mahalla quizzes use the district's cadastre map.
+		// KADASTR: each district quiz uses its topic’s drawing.
 		return {
 			quiz,
-			base: await loadArea(quiz.card.area, false, { mahallas: quiz.card.topic === 'mahallas' })
+			base: await loadArea(quiz.card.area, false, cadastreTopic(quiz.card.topic))
 		};
 	}
 	const request = $derived.by(() => {

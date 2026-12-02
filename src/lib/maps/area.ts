@@ -1,5 +1,11 @@
 import { api, call, type Schemas } from '#lib/api/client.js';
-import { mahallaDrawing, placeDrawing, placeFace, points } from './PlaceInParent.svelte'; // KADASTR: mahallaDrawing
+import {
+	cadastreDrawing,
+	placeDrawing,
+	placeFace,
+	points,
+	type CadastreTopic
+} from './PlaceInParent.svelte'; // KADASTR: district quiz drawings.
 import { COUNTRY } from './picks.js';
 
 export const CITY = 'toshkent';
@@ -55,7 +61,8 @@ async function loadParts(slug: string, browse: boolean) {
 		surround,
 		surroundAt,
 		up: slug === CITY ? REGION : COUNTRY,
-		credit: false // KADASTR: only mahalla areas show attribution.
+		credit: false, // KADASTR: only cadastre areas show attribution.
+		hints: undefined // KADASTR: district drawings supply the hints for tap captions.
 	};
 }
 // KADASTR: at is in parent drawing units; Atlas cameras share country coordinates.
@@ -69,11 +76,16 @@ export function frameBox(
 	return { x: parent.x + at.x * sx, y: parent.y + at.y * sy, w: at.w * sx, h: at.h * sy };
 }
 
-// KADASTR: only mahalla cards request this extra level. Keep the entire parent under it,
+// KADASTR: these topics draw the district's cadastre shapes in its parent's frame.
+export function cadastreTopic(topic: Schemas['QuizCard']['topic']) {
+	return topic === 'mahallas' || topic === 'mavzes' ? topic : undefined;
+}
+
+// KADASTR: keep the entire parent under the selected drawing,
 // including the district's own unassigned ground.
-export async function loadArea(slug: string, browse = false, { mahallas = false } = {}) {
-	if (!mahallas) return loadParts(slug, browse);
-	const [detail, drawing] = await Promise.all([placeDetail(slug), mahallaDrawing(slug)]);
+export async function loadArea(slug: string, browse = false, topic?: CadastreTopic) {
+	if (!topic) return loadParts(slug, browse);
+	const [detail, drawing] = await Promise.all([placeDetail(slug), cadastreDrawing(slug, topic)]);
 	const up = detail.path.at(-1)?.slug;
 	if (!up) throw new Error('Missing district parent');
 	const parent = await loadParts(up, true);
@@ -86,12 +98,27 @@ export async function loadArea(slug: string, browse = false, { mahallas = false 
 		name: detail.place.name,
 		credit: true,
 		names: Object.fromEntries(drawing.shapes.map((shape) => [shape.slug, shape.name])),
+		hints: Object.fromEntries(drawing.shapes.map((shape) => [shape.slug, shape.hint])),
 		box: frameBox(box, parent.drawing, drawing.at),
 		surround: parent.drawing.shapes,
 		surroundAt: `translate(${box.x} ${box.y}) scale(${box.w / parent.drawing.width} ${box.h / parent.drawing.height})`
 	};
 }
 export type Area = Awaited<ReturnType<typeof loadArea>>;
+
+// KADASTR: city district cards share one frame. Qibray rests on its settlements, Salar on its nine.
+export function cadastreParts(area: Area, quiz: Schemas['Quiz']) {
+	if (!area.credit) return undefined;
+	const ids = new Set(quiz.items.map((item) => item.id));
+	return {
+		tiles: area.drawing.shapes.filter((shape) => ids.has(shape.slug)),
+		ground: area.drawing.shapes.filter((shape) => !ids.has(shape.slug)),
+		focusTiles:
+			quiz.card.topic === 'mahallas' &&
+			(!!quiz.card.name || quiz.card.id === 'mahallas-qibray-tumani')
+	};
+}
+
 export function bounds(d: string) {
 	let left = Infinity,
 		top = Infinity,
