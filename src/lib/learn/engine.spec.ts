@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { shades } from './progress';
 import { startSession, answer, choiceCount, neighbours } from './engine';
 const items = ['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) => ({ id, known: i === 0 }));
 describe('quiz sessions', () => {
@@ -25,4 +26,15 @@ describe('quiz sessions', () => {
 		expect(neighbours(tiles, '4', 3).map((s) => s.slug)).toEqual(['4', '1', '7']);
 		expect(neighbours(tiles, '4', 6)).toHaveLength(4);
 	});
+});
+
+it('shades the shape for each item and averages the same items for their continent', () => {
+	const name = { uz: 'A', ru: 'A', en: 'A' };
+	const items = [
+		{ id: 'flag-fr', place: 'country-fr', part: 'yevropa', known: true, name },
+		{ id: 'country-it', part: 'yevropa', known: false, name },
+		{ id: 'flag-uz', place: 'country-uz', part: 'osiyo', known: true, name }
+	];
+	expect(shades(items, false)).toEqual({ 'country-fr': 1, 'country-it': 0, 'country-uz': 1 });
+	expect(shades(items, true)).toEqual({ yevropa: 0.5, osiyo: 1 });
 });

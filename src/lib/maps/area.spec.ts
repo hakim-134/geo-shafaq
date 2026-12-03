@@ -1,7 +1,8 @@
 // KADASTR: the server's frame can extend beyond the district's administrative outline.
 import { expect, it, vi } from 'vitest';
+import { neighbours } from '#lib/learn/engine.js';
 import type { Schemas } from '#lib/api/client.js';
-import { CITY, REGION, cadastreParts, cadastreTopic, frameBox, loadArea } from './area.js';
+import { CITY, REGION, quizParts, cadastreTopic, frameBox, loadArea } from './area.js';
 
 const get = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/client.js', () => ({
@@ -148,15 +149,56 @@ it('loads mahallas and mavzes in the same frame and caches each drawing for the 
 	expect(quiz.drawing).toBe(mavzes.drawing);
 	const card = districtQuiz(district, 'mavzes', ['mavze-chilonzor-9']);
 	for (const area of [mavzes, quiz]) {
-		expect(cadastreParts(area, card)).toMatchObject({
+		expect(quizParts(area, card)).toMatchObject({
 			tiles: [{ slug: 'mavze-chilonzor-9' }],
 			ground: [{ slug: 'mahalla-2' }]
 		});
 	}
 	expect(
-		cadastreParts(mahallas, districtQuiz(district, 'mahallas', ['mahalla-1', 'mahalla-2']))
+		quizParts(mahallas, districtQuiz(district, 'mahallas', ['mahalla-1', 'mahalla-2']))
 	).toMatchObject({
 		ground: []
 	});
 	expect(get.mock.calls.filter(([path]) => path.endsWith('/mavzes'))).toHaveLength(1);
+});
+
+it('centres each continent projection in its world footprint and offers only quiz countries', async () => {
+	const countries = ['country-il', 'country-ps', 'country-lb', 'country-jo'].map(shape);
+	const frame = { width: 1000, height: 500 };
+	mockPlaces({
+		'/v1/places/dunyo/map': { ...frame, shapes: [shape('osiyo'), shape('afrika')] },
+		'/v1/places/osiyo/map': { width: 400, height: 300, shapes: countries },
+		'/v1/places/afrika/map': { width: 800, height: 200, shapes: [] }
+	});
+	const asia = await loadArea('osiyo');
+	// A 200 × 90 footprint fits this 4:3 drawing at 120 × 90.
+	expect(asia.box).toEqual({ x: 80, y: 70, w: 120, h: 90 });
+	expect((await loadArea('afrika')).box).toEqual({ x: 40, y: 90, w: 200, h: 50 });
+	const card: Schemas['Quiz'] = {
+		card: {
+			id: 'capitals-dunyo',
+			area: 'dunyo',
+			steps: 2,
+			topic: 'capitals',
+			count: 2,
+			known: 0,
+			levels: [2],
+			level: 0,
+			bests: []
+		},
+		items: ['lb', 'jo'].map((code) => ({
+			id: 'capital-' + code,
+			place: 'country-' + code,
+			part: 'osiyo',
+			name: { uz: code, ru: code, en: code },
+			known: false
+		}))
+	};
+	const parts = quizParts(asia, card)!;
+	expect(neighbours(parts.tiles, 'country-jo', 6).map((s) => s.slug)).toEqual([
+		'country-jo',
+		'country-lb'
+	]);
+	expect(parts.ground.map((s) => s.slug)).toEqual(['country-il', 'country-ps']);
+	expect(quizParts(await loadArea('dunyo'), card)?.tiles.map((s) => s.slug)).toEqual(['osiyo']);
 });

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import Atlas from './Atlas.svelte';
-	import { CITY, REGION, loadArea, placeDetail, type Area } from './area.js';
+	import { CITY, REGION, loadPlaceArea, placeDetail } from './area.js';
 	import PlaceInParent from './PlaceInParent.svelte';
 	import PickFace from './PickFace.svelte';
 	import Sheet from '#lib/components/Sheet.svelte';
@@ -62,7 +62,7 @@
 	const ready = $derived(
 		[...(maps ?? roomMaps)].sort((a, b) => +(b.slug === COUNTRY) - +(a.slug === COUNTRY))
 	);
-	let area = $state.raw<Area>();
+	let area = $state.raw<Awaited<ReturnType<typeof loadPlaceArea>>>();
 	let leaf = $state('');
 	let navigation = 0;
 	const card = $derived(
@@ -101,7 +101,7 @@
 	$effect(() => {
 		void current;
 		if (!untrack(() => area))
-			loadArea(COUNTRY).then(
+			loadPlaceArea(COUNTRY).then(
 				(a) => (area ??= a),
 				() => {}
 			);
@@ -123,7 +123,7 @@
 	});
 
 	async function openArea(slug: string, selected = '', request = ++navigation) {
-		const next = await loadArea(slug, true);
+		const next = await loadPlaceArea(slug, true);
 		if (
 			request !== navigation ||
 			(selected && !next.detail.children.some((c) => c.slug === selected))

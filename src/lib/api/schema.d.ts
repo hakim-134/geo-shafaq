@@ -519,7 +519,7 @@ export interface paths {
         };
         /**
          * A place's children drawn in one frame, for the place map.
-         * @description Web Mercator, the longer side 1000 wide, y down. Names, progress and panorama counts are in `/v1/places/{slug}`; this is only the drawing, the same for everyone.
+         * @description Web Mercator, the longer side 1000 wide, y down. Names, progress and panorama counts are in `/v1/places/{slug}`; this is only the drawing, the same for everyone. The world (P1111 3.4, learning only; these slugs are not places): `dunyo` draws the six continents (`osiyo`, `yevropa`, `afrika`, `shimoliy-amerika`, `janubiy-amerika`, `okeaniya`) in Equal Earth, each the union of its countries, with `ground`; a continent draws its countries (`country-<ISO alpha-2, lower case>`, `country-uz`) in a Lambert azimuthal equal-area projection centred on it, with `ground`. Both: the longer side 1000, y down; every shape has its `name`; a country's `label` is the centre of the largest circle inside it, also for a country too small to see. Cached a day.
          */
         get: operations["getPlaceMap"];
         put?: never;
@@ -551,6 +551,10 @@ export interface paths {
          *     draws them, with it filled (`kind` `mahalla`, `frame` the district). A mavze's id
          *     (`mavze-<key>`, decision 0031) likewise: its district's mavzes, as
          *     `/v1/places/{district}/mavzes` draws them, with it filled (`kind` `mavze`).
+         *
+         *     The world (P1111 3.4): `country-<a2>` is its continent's drawing with it filled (`kind`
+         *     `country`, `frame` the continent); a continent is the world's drawing with it filled
+         *     (`kind` `continent`, `frame` `dunyo`); `dunyo` is the world, whole (`kind` `world`).
          */
         get: operations["getPlaceFace"];
         put?: never;
@@ -1142,8 +1146,10 @@ export interface paths {
          * @description Uzbekistan's quizzes: `uz-regions` (the country's 14 parts on its map), `uz-<part>` for
          *     each part (its districts and towns on the part's map: `uz-buxoro-viloyati`,
          *     `uz-toshkent`), and `uz-districts` (every district and town of the country in two
-         *     steps: its part on the country's map, then the district inside it). Guests have
-         *     progress too; it moves with them when they sign in.
+         *     steps: its part on the country's map, then the district inside it). The world (P1111
+         *     3.4): `countries-<area>`, `flags-<area>` and `capitals-<area>` for each continent
+         *     (`osiyo` …) and for `dunyo` (in two steps: the continent on the world's map, then the
+         *     country inside it). Guests have progress too; it moves with them when they sign in.
          */
         get: operations["listQuizzes"];
         put?: never;
@@ -1230,21 +1236,21 @@ export interface components {
             message?: string;
         };
         QuizList: {
-            /** @description `uz-regions`, `uz-districts`, then each part's quiz in the order of the country's map. */
+            /** @description `uz-regions`, `uz-districts`, then each part's quiz in the order of the country's map; KADASTR: the mahalla and mavze quizzes; then the world's: `dunyo`'s three, then each continent's three (countries, flags, capitals). */
             quizzes: components["schemas"]["QuizCard"][];
         };
         QuizCard: {
-            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mavzes-<district slug>`. */
+            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mavzes-<district slug>`; the world: `countries-<area>`, `flags-<area>`, `capitals-<area>` (`dunyo` or a continent). */
             id: string;
             /**
              * @description What it asks, for the game to name it (with `area`'s name). `mahallas` (KADASTR, decision 0023): a district's mahallas, drawn by `/v1/places/{area}/mahallas`. `mavzes` (KADASTR, decision 0031): a district's mavzes, drawn by `/v1/places/{area}/mavzes`; a district has one only when it has 3 or more. A mavze is any name people use between tuman and mahalla (decision 0031): a kvartal or mavze, a massiv, a daha, an old part of the city, or in Qibray a shaharcha or village.
              * @enum {string}
              */
-            topic: "regions" | "districts" | "all-districts" | "mahallas" | "mavzes";
-            /** @description The place whose map it plays on (`uzbekistan` for regions and all-districts, the part for districts, the district for mahallas); also the quiz's face. */
+            topic: "regions" | "districts" | "all-districts" | "mahallas" | "mavzes" | "countries" | "flags" | "capitals";
+            /** @description The place whose map it plays on (`uzbekistan` for regions and all-districts, the part for districts, the district for mahallas, `dunyo` or a continent for the world); also the quiz's face. */
             area: string;
             /**
-             * @description 2 for all-districts (the part first, then the district inside it).
+             * @description 2 for all-districts (the part first, then the district inside it) and for `dunyo`'s three (the continent first, then the country).
              * @enum {integer}
              */
             steps: 1 | 2;
@@ -1275,9 +1281,18 @@ export interface components {
             /** @description The place's slug; its shape is in the area's drawing (`/v1/places/{area}/map`), or for two steps in its part's. A mahalla's id (`mahalla-<ref>`, KADASTR) is drawn in `/v1/places/{area}/mahallas`. */
             id: string;
             name: components["schemas"]["Text"];
-            /** @description Two steps only. The part of the country it lies in (its shape on the country's drawing); the item is drawn in `/v1/places/{part}/map`. */
+            /** @description Two steps only. The part of the country it lies in (its shape on the country's drawing), or for `dunyo` its continent; the item is drawn in `/v1/places/{part}/map`. */
             part?: string;
             known: boolean;
+            /** @description The shape that stands for it on the drawing, where that is not `id`: a flag (`flag-fr`) and a capital (`capital-fr`) are asked on the country's shape (`country-fr`). A country's id is its shape (`country-fr`), so it has none. */
+            place?: string;
+            /**
+             * @description The world's items. The country's ISO 3166-1 alpha-2 code, lower case; the game draws `/flags/<flag>.svg`.
+             * @example fr
+             */
+            flag?: string;
+            /** @description The world's items. The country's capital; absent for Israel and Palestine, whose capital the game never asks (research/P1111-world.md). */
+            capital?: components["schemas"]["Text"];
             /** @description Decision 0031, the bridge from the name people know to the one they don't: for a mahalla in a mavze, the mavze's name ("Chilonzor-9"); for a mavze, its mahallas ("Qatortol va Cho‘ponota mahallalari"). Absent when there is none. The game shows it while learning (O‘rganish), not in Sinov. */
             hint?: components["schemas"]["Text"];
         };
@@ -1641,8 +1656,11 @@ export interface components {
         PlaceRef: {
             /** @example chilonzor-tumani */
             slug: string;
-            /** @enum {string} */
-            kind: "country" | "region" | "district" | "city";
+            /**
+             * @description `continent` and `world`: only as the frame of a world face (P1111 3.4).
+             * @enum {string}
+             */
+            kind: "country" | "region" | "district" | "city" | "continent" | "world";
             name: components["schemas"]["Text"];
             /**
              * @description The place's own map: `place-<slug>`.
@@ -1692,6 +1710,8 @@ export interface components {
             outline: string;
         };
         PlaceMap: {
+            /** @description The world's drawings only (P1111 3.4): land drawn plain under the shapes, never a place to tap or ask: on the world, land in no continent's quiz (Greenland, Western Sahara, the dependencies); on a continent, every other piece of land in its frame (the neighbouring continents, territories no country's), clipped to the frame. */
+            ground?: components["schemas"]["PlaceMapGround"][];
             slug: string;
             /** Format: double */
             width: number;
@@ -1706,6 +1726,12 @@ export interface components {
             /** @description The SVG path. */
             d: string;
             label: components["schemas"]["PlaceMapPoint"];
+            /** @description The world's drawings only (a continent, a country); a place's name is in its card. */
+            name?: components["schemas"]["Text"];
+        };
+        PlaceMapGround: {
+            /** @description The SVG path */
+            d: string;
         };
         /** @description A point well inside a place (the centre of its largest inscribed circle). */
         PlaceMapPoint: {
@@ -1771,10 +1797,10 @@ export interface components {
             /** @example jondor-tumani */
             slug: string;
             /**
-             * @description `mahalla`: KADASTR (decision 0023), a mahalla in its district. `mavze`: KADASTR (decision 0031), a mavze in its district's mavze drawing.
+             * @description `mahalla`: KADASTR (decision 0023), a mahalla in its district. `mavze`: KADASTR (decision 0031), a mavze in its district's mavze drawing. The world (P1111 3.4): `country` for `country-<a2>` in its continent, `continent` in the world, `world` for `dunyo` (whole).
              * @enum {string}
              */
-            kind: "country" | "region" | "district" | "city" | "mahalla" | "mavze";
+            kind: "country" | "region" | "district" | "city" | "mahalla" | "mavze" | "continent" | "world";
             name: components["schemas"]["Text"];
             /** @description The place whose parts are drawn: the parent (Buxoro viloyati round Jondor), the region round a city under the country (Toshkent viloyati round Tashkent), the place itself when `whole`. */
             frame: components["schemas"]["PlaceRef"];

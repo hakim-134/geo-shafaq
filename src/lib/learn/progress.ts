@@ -1,11 +1,12 @@
 import type { Schemas } from '#lib/api/client.js';
 import { fmtClock } from '#lib/format.js';
 
-// On the country, each part collects the knowledge of its own districts.
+// On a two-step map, each region or continent collects the knowledge of its own places.
 export function shades(items: Schemas['QuizItem'][], byPart: boolean) {
 	const groups: Record<string, { known: number; total: number }> = {};
 	for (const item of items) {
-		const group = (groups[(byPart && item.part) || item.id] ??= { known: 0, total: 0 });
+		const slug = (byPart ? item.part : undefined) ?? item.place ?? item.id;
+		const group = (groups[slug] ??= { known: 0, total: 0 });
 		group.known += Number(item.known);
 		group.total++;
 	}

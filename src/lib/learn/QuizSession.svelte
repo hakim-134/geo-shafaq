@@ -6,7 +6,6 @@
 	import { fmtClock } from '#lib/format.js';
 	import { unlockAudio, sfx5k, sfxFanfare, sfxLearned } from '#lib/sfx.svelte.js';
 	import { showToast } from '#lib/toast.svelte.js';
-	import { COUNTRY } from '#lib/maps/picks.js';
 	import PlaceInParent, { placeFace } from '#lib/maps/PlaceInParent.svelte';
 	import {
 		startSession,
@@ -18,7 +17,14 @@
 		type Kind
 	} from './engine.js';
 	import { bestScore, shades } from './progress.js';
-	import { cadastreParts, cadastreTopic, loadArea, type Area } from '#lib/maps/area.js';
+	import {
+		WORLD,
+		isWorldArea,
+		quizParts,
+		cadastreTopic,
+		loadArea,
+		type Area
+	} from '#lib/maps/area.js';
 	import { saveAnswer } from './save.js';
 	import MahallaCredit from '#lib/maps/MahallaCredit.svelte'; // KADASTR: result attribution.
 	import Atlas from '#lib/maps/Atlas.svelte';
@@ -42,8 +48,8 @@
 		quiz.card.levels.includes(size) ? size : quiz.card.levels[quiz.card.level]
 	);
 	const two = $derived(quiz.card.steps === 2);
-	// KADASTR: every level shares the full card’s tiles and ground.
-	const parts = $derived(cadastreParts(base, quiz));
+	const flags = $derived(quiz.card.topic === 'flags');
+	const capitals = $derived(quiz.card.topic === 'capitals');
 	let headHeight = $state(0); // KADASTR: allow for a wrapped hint and the source below it.
 	const limit = $derived((kind === 'name' ? 10 : two ? 25 : 15) * 1000);
 	const back = $derived('/learn?at=' + encodeURIComponent(base.slug));
@@ -52,7 +58,10 @@
 	let items = $state.raw(untrack(() => quiz.items));
 	let item = $state.raw<Schemas['QuizItem']>();
 	let area = $state.raw(untrack(() => base)),
-		district: Area;
+		innerArea: Area;
+	// KADASTR: every level shares the full card’s tiles and ground, in the current drawing.
+	const parts = $derived(quizParts(area, quiz));
+	const byPlace = $derived(Object.fromEntries(quiz.items.map((i) => [i.place ?? i.id, i])));
 	let partStep = $state(false),
 		missedPart = $state(false);
 	type Phase = 'loading' | 'error' | 'ask' | 'partMiss' | 'right' | 'wrong' | 'cheer' | 'end';
@@ -68,8 +77,8 @@
 	let timer: ReturnType<typeof setTimeout>,
 		clock: ReturnType<typeof setInterval>,
 		live = true;
-	const target = $derived((partStep ? item?.part : item?.id) ?? '');
-	const atCountry = $derived(two && area.slug === COUNTRY);
+	const target = $derived((partStep ? item?.part : (item?.place ?? item?.id)) ?? '');
+	const atRoot = $derived(two && area.slug === base.slug);
 	// While a quiz is played every shape is milk, and gold is only what was answered right in
 	// this session (O‘rganish, on the map), so the map fills as the player goes. "Name it" keeps
 	// the asked place the only gold; Sinov turns nothing gold.
@@ -78,7 +87,7 @@
 		mode === 'learn' && kind === 'find'
 			? shades(
 					quiz.items.map((i) => ({ ...i, known: won.includes(i.id) })),
-					atCountry
+					atRoot
 				)
 			: {}
 	);
@@ -104,12 +113,25 @@
 	);
 	const known = $derived(returned?.known ?? items.filter((i) => i.known).length);
 	const best = $derived(returned?.bests.find((b) => b.size === levelSize) ?? previous);
-	const placeName = (slug: string) => tx(area.names[slug] ?? lookup[slug]?.name);
-	const prompt = $derived(kind === 'name' ? t('quizWhere') : tx(item?.name));
+	const placeName = (slug: string) => tx(area.names[slug] ?? byPlace[slug]?.name);
+	const prompt = $derived(
+		kind === 'name'
+			? t(flags ? 'nameFlag' : capitals ? 'nameCapital' : 'quizWhere')
+			: tx(capitals ? item?.capital : item?.name)
+	);
+	const stepHint = $derived(
+		base.slug === WORLD
+			? partStep
+				? 'firstContinent'
+				: 'thenCountry'
+			: partStep
+				? 'quizFirst'
+				: 'quizThen'
+	);
 	const caption = $derived(
 		correction && timedOut
 			? t('timeUp')
-			: correction && selected && kind === 'find'
+			: correction && selected && (kind === 'find' || isWorldArea(base.slug))
 				? t('quizThat', { name: placeName(selected) })
 				: ''
 	);
@@ -146,19 +168,19 @@
 		phase = 'loading';
 		const asked = lookup[session.queue[0]];
 		try {
-			district = asked.part ? await loadArea(asked.part) : base;
+			innerArea = asked.part ? await loadArea(asked.part) : base;
 			if (!live) return;
 			partStep = two && kind === 'find';
 			item = asked;
-			area = partStep ? base : district;
+			area = partStep ? base : innerArea;
 			count = (mode === 'test' ? session.attempts : session.rights) + 1;
 			choices =
 				kind === 'name'
 					? shuffled(
 							neighbours(
 								// KADASTR: the selected set's items only, the tiles on its map.
-								parts?.tiles ?? district.drawing.shapes,
-								asked.id,
+								parts?.tiles ?? innerArea.drawing.shapes,
+								asked.place ?? asked.id,
 								choiceCount(session.attempts, levelSize)
 							)
 						).map((s) => s.slug)
@@ -181,9 +203,9 @@
 			finish(false);
 		}
 	}
-	function enterDistrict() {
+	function enterPart() {
 		partStep = false;
-		area = district;
+		area = innerArea;
 		selected = '';
 		phase = 'ask';
 	}
@@ -201,7 +223,7 @@
 		selected = slug;
 		if (partStep) {
 			if (slug === target) {
-				enterDistrict();
+				enterPart();
 				return;
 			}
 			if (mode === 'learn') {
@@ -223,7 +245,7 @@
 		);
 		items = items.map((i) => (i.id === item!.id ? { ...i, known: right } : i));
 		if (right) won = [...won, item.id];
-		else void placeFace(item.id).catch(() => {}); // its face on the end card, ready in time
+		else void placeFace(item.place ?? item.id).catch(() => {}); // its face on the end card, ready in time
 		const last = !session.queue.length;
 		const test =
 			last && mode === 'test'
@@ -242,7 +264,7 @@
 		if (partStep && mode === 'test') {
 			timer = setTimeout(() => {
 				partStep = false;
-				area = district;
+				area = innerArea;
 				selected = '';
 				timer = setTimeout(next, 650);
 			}, 650);
@@ -259,6 +281,7 @@
 			<div class="mini">
 				<PlaceInParent
 					parent={base.slug}
+					trim={!isWorldArea(base.slug)}
 					cadastreMap={cadastreTopic(quiz.card.topic)}
 					shades={shades(items, two)}
 				/>
@@ -295,8 +318,22 @@
 		</section>
 		{#if session.missed.length}<section class="panel misses">
 				<h2>{t('quizMissed')}</h2>
-				{#each session.missed as id (id)}<div>
-						<span><PlaceInParent place={id} on="panel" /></span>{tx(lookup[id].name)}
+				{#each session.missed as id (id)}{@const missed = lookup[id]}
+					<div>
+						<span
+							><PlaceInParent
+								place={missed.place ?? id}
+								on="panel"
+								trim={!isWorldArea(base.slug)}
+							/></span
+						>
+						{#if flags && missed.flag}<img
+								class="flag"
+								src="/flags/{missed.flag}.svg"
+								alt=""
+							/>{/if}
+						{tx(missed.name)}{#if capitals}
+							— {tx(missed.capital)}{/if}
 					</div>{/each}
 			</section>{/if}
 		<a href={back}>{t('quizMap')}</a>
@@ -317,10 +354,18 @@
 			correct={correction ? target : ''}
 			right={phase === 'right' && !gold[target] ? target : ''}
 			{caption}
+			captionHint={caption && capitals && byPlace[selected]?.capital
+				? t('quizCapital', { name: tx(byPlace[selected].capital) })
+				: ''}
+			captionFlag={caption && flags ? byPlace[selected]?.flag : undefined}
 			shine={phase === 'cheer'}
 			reset={question}
-			headroom={base.credit ? headHeight + 8 : 0}
-			foot={phase === 'cheer' ? 24 : kind === 'find' ? 86 : Math.ceil(choices.length / 2) * 64 + 78}
+			headroom={base.credit || isWorldArea(base.slug) ? headHeight + 8 : 0}
+			foot={phase === 'cheer'
+				? 24
+				: kind === 'find'
+					? 86
+					: Math.ceil(choices.length / 2) * (flags ? 80 : 64) + 78}
 		/>
 		<div class="danger" class:on={low} aria-hidden="true"></div>
 		<a class="cap exit" href={back} aria-label={t('close')}>×</a>
@@ -332,9 +377,14 @@
 					data-question={question}
 					aria-live="polite"
 				>
-					<b use:fitWords={prompt}>{prompt}</b>
+					{#if kind === 'find' && flags && item.flag}
+						<img class="flag" src="/flags/{item.flag}.svg" alt={t('flags')} />
+					{:else}<b use:fitWords={prompt}>{prompt}</b>{/if}
 					<!-- KADASTR: the name linking a mahalla and its mavze is part of the learning question. -->
-					{#if two && kind === 'find'}<small>{t(partStep ? 'quizFirst' : 'quizThen')}</small>
+					{#if two && kind === 'find'}<small>{t(stepHint)}</small>
+					{:else if kind === 'find' && (flags || capitals)}<small
+							>{t(flags ? 'findFlag' : 'findCapital')}</small
+						>
 					{:else if phase === 'ask' && mode === 'learn' && item.hint}<small>{tx(item.hint)}</small
 						>{/if}
 					{#if mode === 'test'}<i class:low style:width="{(remaining / limit) * 100}%"></i>{/if}
@@ -358,7 +408,15 @@
 								class:no={correction && selected === id}
 								data-choice={id}
 								disabled={phase !== 'ask'}
-								onclick={() => submit(id)}>{placeName(id)}</button
+								onclick={() => submit(id)}
+							>
+								{#if flags && byPlace[id]?.flag}<img
+										class="flag"
+										src="/flags/{byPlace[id].flag}.svg"
+										alt={placeName(id)}
+									/>
+								{:else if capitals}{tx(byPlace[id]?.capital)}
+								{:else}{placeName(id)}{/if}</button
 							>
 						{/each}
 					</div>{/if}
@@ -368,7 +426,7 @@
 					>{/if}
 				{#if mode === 'learn' && correction}<button
 						class="btn btn-primary"
-						onclick={() => (partStep ? enterDistrict() : next())}>{t('quizContinue')}</button
+						onclick={() => (partStep ? enterPart() : next())}>{t('quizContinue')}</button
 					>{/if}
 			</div>
 		{/if}
@@ -426,6 +484,25 @@
 		min-width: 0;
 		white-space: nowrap;
 		font: 800 clamp(17px, 3.8vw, 24px)/1.15 var(--f-disp);
+	}
+	.flag {
+		display: block;
+		aspect-ratio: 4 / 3;
+		border-radius: 4px;
+		border: 1px solid var(--seam);
+	}
+	.pill .flag {
+		height: 44px;
+		margin-inline: auto;
+	}
+	.choices .flag {
+		height: 56px;
+		max-width: 100%;
+		object-fit: contain;
+		margin-inline: auto;
+	}
+	.misses .flag {
+		height: 20px;
 	}
 	.pill small {
 		font-size: 12px;

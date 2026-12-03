@@ -207,13 +207,24 @@
 
 	const drawing = $derived(shown?.drawing ?? null);
 	// KADASTR: the result shades every quiz item (including ones at zero). Other mahallas are ground.
-	const isGround = (slug: string) => cadastreMap === 'mavzes' && !Object.hasOwn(shades, slug);
+	const isGround = (slug: string) =>
+		(cadastreMap === 'mavzes' || (parent && slug.startsWith('country-'))) &&
+		!Object.hasOwn(shades, slug);
 	const lit = (slug: string) => !!shown && (shown.whole || shown.lit.includes(slug));
 
 	// the frame: the box of the parts, or for a circle the smallest circle around the box's
 	// centre that holds every point (so no corner is cut by the ring)
 	const frame = $derived.by(() => {
 		if (!drawing || !drawing.shapes.length) return null;
+		// The world's drawings come framed (a continent's own box): a country the frame cuts
+		// (Russia on Europe's) ends at the picture's edge instead of stretching it. No neighbours
+		// are drawn, as on Uzbekistan's faces.
+		if (!round && drawing.shapes.some((s) => s.slug.startsWith('country-')))
+			return {
+				view: `0 0 ${drawing.width} ${drawing.height}`,
+				w: drawing.width,
+				h: drawing.height
+			};
 		const pts = drawing.shapes.flatMap((s) => points(s.d));
 		const [x0, y0, x1, y1] = boxOf(pts);
 		const pad = Math.max(x1 - x0, y1 - y0) * 0.03;
@@ -247,6 +258,7 @@
 	// point well inside it, its radius at least 5 px. Measured by its largest piece: a city with
 	// a few far crumbs (Nukus, Samarqand) is as small as its main part. Only a place under 2.5 px
 	// gets a dot inside the ring as well; a bigger one shows its own gold shape there.
+	const countryFace = $derived(place?.startsWith('country-'));
 	const rings = $derived.by(() => {
 		if (!drawing || !frame || !shown || shown.whole) return [];
 		const size = Math.max(frame.w, frame.h);
@@ -259,11 +271,11 @@
 					.reduce((a, b) => (area(b) > area(a) ? b : a));
 				return { s, b, big: Math.max(b[2] - b[0], b[3] - b[1]) };
 			})
-			.filter(({ big }) => big / size < 0.06 || big / unit < 5)
+			.filter(({ big }) => (countryFace ? big / unit < 10 : big / size < 0.06 || big / unit < 5))
 			.map(({ s, b, big }) => ({
 				x: s.label?.x ?? (b[0] + b[2]) / 2,
 				y: s.label?.y ?? (b[1] + b[3]) / 2,
-				r: Math.max(size * 0.075, big * 0.9, 5 * unit),
+				r: countryFace ? 5 * unit : Math.max(size * 0.075, big * 0.9, 5 * unit),
 				dot: big / unit < 2.5
 			}));
 	});
@@ -338,8 +350,12 @@
 				<path d={s.d} class="edge" />
 			{/each}
 			{#each rings as r, i (i)}
-				<circle class="ring" cx={r.x} cy={r.y} r={r.r} />
-				{#if r.dot}<circle class="dot" cx={r.x} cy={r.y} r={r.r * 0.42} />{/if}
+				{#if countryFace}
+					<circle class="country-dot" cx={r.x} cy={r.y} r={r.r} />
+				{:else}
+					<circle class="ring" cx={r.x} cy={r.y} r={r.r} />
+					{#if r.dot}<circle class="dot" cx={r.x} cy={r.y} r={r.r * 0.42} />{/if}
+				{/if}
 			{/each}
 			{#each dots as d, i (i)}
 				<circle class="dot" cx={d.x} cy={d.y} r={dotR} />
@@ -403,6 +419,12 @@
 		fill: none;
 		stroke: var(--_ring);
 		stroke-width: var(--w-ring);
+		vector-effect: non-scaling-stroke;
+	}
+	.country-dot {
+		fill: var(--_on);
+		stroke: var(--_seam);
+		stroke-width: var(--w-seam);
 		vector-effect: non-scaling-stroke;
 	}
 	.dot {

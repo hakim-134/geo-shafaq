@@ -5,7 +5,7 @@
 	import { COUNTRY } from '#lib/maps/picks.js';
 	import { shortName } from '#lib/maps/progress.js';
 	import { t, tx } from '#lib/i18n/index.svelte.js';
-	import { bounds, CITY, REGION, type Area, type cadastreParts } from './area.js';
+	import { bounds, CITY, REGION, WORLD, isWorldArea, type Area, type quizParts } from './area.js';
 
 	// The shared atlas for Play, Friends and Learn. Browsing opens parts in place and selects
 	// leaves. The city is reached through its region. Quizzes keep the administrative areas
@@ -13,6 +13,7 @@
 	let {
 		area,
 		browse = false,
+		learn = false,
 		enter = [], // KADASTR: districts with a mahalla quiz on Learn.
 		parts, // KADASTR: a district card's tiles and ground.
 		onpick,
@@ -28,6 +29,7 @@
 		right = '',
 		focusCorrection = true,
 		caption = '',
+		captionFlag = '',
 		captionHint = '', // KADASTR: the linked place names in a Learn tap bubble.
 		shine = false,
 		reset = 0,
@@ -36,8 +38,9 @@
 	}: {
 		area: Area;
 		browse?: boolean;
+		learn?: boolean;
 		enter?: string[]; // KADASTR: browse destinations.
-		parts?: ReturnType<typeof cadastreParts>; // KADASTR: Learn and quiz maps.
+		parts?: ReturnType<typeof quizParts>; // KADASTR: Learn and quiz maps.
 		onpick?: (slug: string) => void;
 		onnavigate?: (slug: string) => void;
 		onanswer?: (slug: string) => void;
@@ -51,6 +54,7 @@
 		right?: string;
 		focusCorrection?: boolean;
 		caption?: string;
+		captionFlag?: string;
 		captionHint?: string; // KADASTR: optional second part of the caption.
 		shine?: boolean;
 		reset?: number;
@@ -73,7 +77,17 @@
 	let camera = $state<Camera>({ x: 0, y: 0, k: 1 });
 	let positioned = false,
 		frame = 0;
-	const inside = $derived(area.slug !== COUNTRY);
+	const world = $derived(isWorldArea(area.slug));
+	const inside = $derived(area.slug !== COUNTRY && area.slug !== WORLD);
+	const continent = $derived(world && inside);
+	const upFromRoot = $derived(learn && area.slug === COUNTRY);
+	// the world's neighbours (faded out inside the continent's frame) and a quiz's own ground
+	const worldGround = $derived('ground' in area.drawing ? (area.drawing.ground ?? []) : []);
+	const ground = $derived(parts?.ground ?? []); // KADASTR: the district's mahallas outside the set.
+	// On Asia's map, Uzbekistan is home: outlined and always named, the way back in.
+	const HOME = 'country-uz';
+	const homeMark = $derived(learn && browse && area.slug === 'osiyo');
+	const lines = $derived(homeMark ? { ...outlines, [HOME]: 'var(--ring-deep)' } : outlines);
 	const box = $derived(area.box);
 	const cameraAt = $derived(`translate(${camera.x} ${camera.y}) scale(${camera.k})`);
 	const sx = $derived(box.w / area.drawing.width),
@@ -85,7 +99,7 @@
 			// Measure the main piece for crowding and camera focus.
 			const b = pieces(shape.d)
 				.map(bounds)
-				.reduce((a, b) => (a.w * a.h >= b.w * b.h ? a : b));
+				.reduce((a, b) => (a.w * a.h >= b.w * b.h ? a : b), { ...shape.label, w: 0, h: 0 });
 			return {
 				...shape,
 				x: box.x + shape.label.x * sx,
@@ -95,6 +109,7 @@
 			};
 		})
 	);
+	const dots = $derived(continent ? tiles.filter((s) => s.span * camera.k < 10) : []);
 	function union(rects: Rect[]): Rect {
 		const x = Math.min(...rects.map((r) => r.x)),
 			y = Math.min(...rects.map((r) => r.y));
@@ -108,13 +123,22 @@
 	const home = $derived.by(() => {
 		const top = browse ? 12 : head,
 			bottom = browse ? 12 + (area.credit ? 18 : 0) : foot; // KADASTR: the source on Learn.
-		const h = Math.max(32, height - top - bottom);
-		const k = Math.min(Math.max(32, width - 28) / box.w, h / box.h);
-		return {
-			k,
-			x: width / 2 - (box.x + box.w / 2) * k,
-			y: top + h / 2 - (box.y + box.h / 2) * k
+		const fit = (left: number, upper: number, w: number, h: number) => {
+			const k = Math.min(Math.max(32, w) / box.w, Math.max(32, h) / box.h);
+			return {
+				k,
+				x: left + w / 2 - (box.x + box.w / 2) * k,
+				y: upper + h / 2 - (box.y + box.h / 2) * k
+			};
 		};
+		const whole = fit(14, top, width - 28, height - top - bottom);
+		// The world's squares never cover land (Turkey on Asia's map): the map sits beside the
+		// square or under it, whichever leaves it bigger.
+		if (!(browse && onnavigate && (continent || upFromRoot))) return whole;
+		const SQUARE = 76;
+		const beside = fit(SQUARE, top, width - SQUARE - 14, height - top - bottom);
+		const under = fit(14, SQUARE, width - 28, height - SQUARE - bottom);
+		return beside.k >= under.k ? beside : under;
 	});
 	function move(to: Camera, animate: boolean) {
 		cancelAnimationFrame(frame);
@@ -137,10 +161,18 @@
 		}
 		positioned = true;
 	}
+	let previousWorld: boolean | undefined;
 	$effect(() => {
+		const jump = previousWorld !== undefined && previousWorld !== world;
+		previousWorld = world;
 		const target = home;
 		void reset;
-		if (width && height) untrack(() => move(target, true));
+		if (width && height)
+			untrack(() => {
+				move(target, !jump);
+				if (jump && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+					svg.animate([{ opacity: 0 }, { opacity: 1 }], 200);
+			});
 	});
 	$effect(() => {
 		const tile = correct && tiles.find((s) => s.slug === correct);
@@ -195,7 +227,7 @@
 	}
 	const interactive = $derived(Boolean(onpick || onnavigate));
 	const marks = $derived(
-		[asked, selected, wrong, correct, right, ...Object.keys(outlines)].filter(Boolean)
+		[asked, selected, wrong, correct, right, ...Object.keys(lines)].filter(Boolean)
 	);
 
 	// Names (the tab, inside a part), measured in the page's own font.
@@ -219,14 +251,16 @@
 		return hit;
 	}
 	const rings = $derived(
-		browse && inside ? Object.fromEntries(own.map((s) => [s.slug, pieces(s.d).map(points)])) : {}
+		browse && (inside || area.slug === WORLD)
+			? Object.fromEntries(own.map((s) => [s.slug, pieces(s.d).map(points)]))
+			: {}
 	);
 	// Measured once for the map at rest (the browse map only ever rests at home), kept in the
 	// map's own units, so a glide moves them with the shapes. A name lies whole inside its own
 	// shape: on its label point, or where its shape has room nearest to it; otherwise it is not
 	// drawn and shows only in the tap bubble.
 	const labels = $derived.by(() => {
-		if (!browse || !inside || !width || !height) return [];
+		if (!browse || !(inside || area.slug === WORLD) || !width || !height) return [];
 		void fontsReady;
 		const at = home;
 		const placed: (Rect & { slug: string; name: string })[] = [];
@@ -248,7 +282,8 @@
 			!(onnavigate && r.x < 64 && r.y < 64) && // under the way back
 			!placed.some((p) => r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
 		for (const tile of tiles) {
-			const name = shortName(tx(area.names[tile.slug]));
+			const fullName = tx(area.names[tile.slug]);
+			const name = world ? fullName : shortName(fullName);
 			if (!name) continue;
 			const w = textWidth(name) + 4,
 				h = 14,
@@ -258,9 +293,23 @@
 					w: tile.main.w * at.k,
 					h: tile.main.h * at.k
 				};
-			if (w > b.w || h > b.h) continue;
 			const cx = tile.x * at.k + at.x,
 				cy = tile.y * at.k + at.y;
+			if (homeMark && tile.slug === HOME) {
+				// home is named even where its name is wider than its shape: just above it
+				const r = { x: cx - w / 2, y: b.y - h - 2, w, h };
+				if (free(r))
+					placed.push({
+						slug: HOME,
+						name,
+						x: (cx - at.x) / at.k,
+						y: (r.y + h / 2 - at.y) / at.k,
+						w,
+						h
+					});
+				continue;
+			}
+			if (w > b.w || h > b.h) continue;
 			const spots: (Rect & { d: number })[] = [{ x: cx - w / 2, y: cy - h / 2, w, h, d: 0 }];
 			for (let y = b.y; y + h <= b.y + b.h; y += 5)
 				for (let x = b.x; x + w <= b.x + b.w; x += 5)
@@ -326,16 +375,33 @@
 	// a tap where several small shapes lie under the finger picks nothing: the map glides in
 	// round that spot first, and the next tap picks
 	function crowded(p: Point) {
-		if (browse) return false;
+		if (browse || (continent && zoomed)) return false;
 		let small = 0;
 		for (const tile of tiles) {
 			const r = onScreen(tile.main);
 			if (Math.max(r.w, r.h) >= 40) continue;
+			if (continent && tile.span * camera.k < 10) {
+				const dot = screen(tile);
+				if (Math.hypot(dot.x - p.x, dot.y - p.y) <= 29) small++;
+				continue;
+			}
 			const dx = Math.max(r.x - p.x, 0, p.x - r.x - r.w),
 				dy = Math.max(r.y - p.y, 0, p.y - r.y - r.h);
 			if (Math.hypot(dx, dy) <= 24) small++;
 		}
 		return small >= 2;
+	}
+	// On a continent a finger right on a big country (Kazakhstan, Indonesia) picks it at once,
+	// unless a tiny country's dot is under the finger too. Uzbekistan keeps the crowd zoom: there
+	// a town often lies inside the district round it.
+	function onBigCountry(hit: Element | null, p: Point) {
+		if (!continent) return false;
+		const tile = tiles.find((s) => s.slug === hit?.getAttribute('data-slug'));
+		if (!tile || hit?.tagName !== 'path' || tile.span * camera.k < 40) return false;
+		return !dots.some((d) => {
+			const c = screen(d);
+			return Math.hypot(c.x - p.x, c.y - p.y) <= 12;
+		});
 	}
 	function zoomAt(p: Point) {
 		const k = Math.min(home.k * 24, camera.k * 3);
@@ -354,7 +420,7 @@
 	};
 	function gesture(before: Point, after: Point, factor: number) {
 		lastTap = undefined;
-		if (browse) return;
+		if (browse && !continent) return;
 		cancelAnimationFrame(frame);
 		const k = Math.min(home.k * 24, Math.max(home.k, camera.k * factor));
 		if (k === home.k) {
@@ -393,7 +459,9 @@
 		pointers.set(e.pointerId, p);
 	}
 	function activate(slug: string) {
-		if (onnavigate && area.slug === COUNTRY) onnavigate(slug === CITY ? REGION : slug);
+		if (learn && onnavigate && area.slug === WORLD) onnavigate(slug);
+		else if (learn && onnavigate && slug === 'country-uz') onnavigate(COUNTRY);
+		else if (onnavigate && area.slug === COUNTRY) onnavigate(slug === CITY ? REGION : slug);
 		else if (onnavigate && area.slug === REGION && slug === CITY) onnavigate(CITY);
 		else if (browse && onnavigate && enter.includes(slug))
 			onnavigate(slug); // KADASTR: Learn only.
@@ -418,11 +486,11 @@
 		if (performance.now() - zoomStarted <= 350) return;
 		const hit = document.elementFromPoint(e.clientX, e.clientY);
 		// KADASTR: tapping plain district ground must not select a nearby mavze.
-		if (hit?.closest('.district-ground')) {
+		if (hit?.closest('.plain-ground')) {
 			lastTap = undefined;
 			return;
 		}
-		if (crowded(p) && zoomAt(p)) {
+		if (!onBigCountry(hit, p) && crowded(p) && zoomAt(p)) {
 			zoomStarted = performance.now();
 			lastTap = undefined;
 			return;
@@ -447,7 +515,7 @@
 		if (nearest) activate(nearest);
 	}
 	function wheel(e: WheelEvent) {
-		if (browse) return;
+		if (browse && !continent) return;
 		e.preventDefault();
 		const p = local(e);
 		gesture(p, p, Math.exp(-Math.sign(e.deltaY) * 0.18));
@@ -464,9 +532,10 @@
 	<svg
 		bind:this={svg}
 		class:browse
+		class:continent
 		class:picker={!!fills}
 		role="group"
-		aria-label={tx(area.name)}
+		aria-label={area.slug === WORLD ? t('world') : tx(area.name)}
 		onpointerdown={pointerDown}
 		onpointermove={pointerMove}
 		onpointerup={pointerUp}
@@ -498,68 +567,121 @@
 				<mask id="{uid}-surround" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
 					<rect {width} {height} fill="url(#{uid}-edge)" />
 				</mask>
+				{#if continent}{@const f = onScreen(box)}
+					<radialGradient id="{uid}-fade" r="50%">
+						<stop offset="0.6" stop-color="white" />
+						<stop offset="0.94" stop-color="white" stop-opacity="0" />
+					</radialGradient>
+					<mask id="{uid}-frame" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
+						<rect x={f.x} y={f.y} width={f.w} height={f.h} fill="url(#{uid}-fade)" />
+					</mask>
+					<!-- a country the frame cuts (Russia on Europe's map) fades out just past it -->
+					<filter
+						id="{uid}-soft"
+						filterUnits="userSpaceOnUse"
+						x={f.x - 80}
+						y={f.y - 80}
+						width={f.w + 160}
+						height={f.h + 160}><feGaussianBlur stdDeviation="6" /></filter
+					>
+					<mask id="{uid}-beyond" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
+						<!-- half faded at the frame, gone ~12 px past it: before the map's own edge -->
+						<rect x={f.x} y={f.y} width={f.w} height={f.h} fill="white" filter="url(#{uid}-soft)" />
+					</mask>
+				{/if}
 			{/if}{#if shine}<clipPath id="{uid}-land"
 					>{#each tiles as s (s.slug)}<path d={s.d} />{/each}</clipPath
 				>{/if}</defs
 		>
-		{#if inside}
-			<g class="surround" mask="url(#{uid}-surround)" aria-hidden="true">
+		{#if inside || world}
+			<g
+				class="surround"
+				class:world-ground={world}
+				mask={inside ? `url(#${uid}-surround)` : undefined}
+				aria-hidden="true"
+			>
 				<g transform="{cameraAt} {area.surroundAt}">
 					{#each area.surround as s (s.slug)}<path d={s.d} />{/each}
 				</g>
-				<!-- KADASTR: the district's mahallas outside the card's set: ground, never a tile. -->
-				{#if parts?.ground.length}<g
-						class="district-ground"
+				<!-- the world's neighbours fade to nothing before the continent's frame ends -->
+				{#if worldGround.length}<g mask={continent ? `url(#${uid}-frame)` : undefined}
+						><g
+							class="plain-ground"
+							transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
+						>
+							{#each worldGround as s}<path d={s.d} />{/each}
+						</g></g
+					>{/if}
+				{#if ground.length}<g
+						class="plain-ground"
 						transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
 					>
-						{#each parts.ground as s (s.slug)}<path d={s.d} />{/each}
+						{#each ground as s}<path d={s.d} />{/each}
 					</g>{/if}
 			</g>
 		{/if}
-		<g transform={cameraAt}>
-			<g transform="translate({box.x} {box.y}) scale({sx} {sy})">
-				{#each tiles as s (s.slug)}
-					<!-- svelte-ignore a11y_no_noninteractive_tabindex (only selectable paths enter the tab order) -->
-					<path
-						data-slug={s.slug}
-						data-x={s.label.x}
-						data-y={s.label.y}
-						d={s.d}
-						style:--fill={fill(s.slug)}
-						style:--outline={outlines[s.slug]}
-						class:outlined={!!outlines[s.slug]}
-						class:asked={s.slug === asked}
-						class:selected={s.slug === selected}
-						class:wrong={s.slug === wrong}
-						class:correct={s.slug === correct || s.slug === right}
-						role={interactive ? 'button' : 'img'}
-						tabindex={interactive ? 0 : undefined}
-						aria-label={tx(area.names[s.slug])}
-						onkeydown={(e) => keys(e, s.slug)}
-					/>
-				{/each}
-				<!-- the marked shapes again on top, so no neighbour's seam covers their outline -->
-				{#each tiles.filter((s) => marks.includes(s.slug)) as s (s.slug)}<path
-						class="top"
-						aria-hidden="true"
-						d={s.d}
-						style:--fill={fill(s.slug)}
-						style:--outline={outlines[s.slug]}
-						class:outlined={!!outlines[s.slug]}
-						class:asked={s.slug === asked}
-						class:selected={s.slug === selected}
-						class:wrong={s.slug === wrong}
-						class:correct={s.slug === correct || s.slug === right}
-					/>{/each}
-				{#if shine}<g class="shine" clip-path="url(#{uid}-land)" aria-hidden="true"
-						><rect
-							width={area.drawing.width}
-							height={area.drawing.height}
-							fill="url(#{uid}-shine)"
-						/></g
-					>{/if}
+		<!-- the mask is in screen pixels, so it sits outside the camera's transform -->
+		<g mask={continent ? `url(#${uid}-beyond)` : undefined}>
+			<g transform={cameraAt}>
+				<g transform="translate({box.x} {box.y}) scale({sx} {sy})">
+					{#each tiles as s (s.slug)}
+						<!-- svelte-ignore a11y_no_noninteractive_tabindex (only selectable paths enter the tab order) -->
+						<path
+							data-slug={s.slug}
+							data-x={s.label.x}
+							data-y={s.label.y}
+							d={s.d}
+							style:--fill={fill(s.slug)}
+							style:--outline={lines[s.slug]}
+							class:outlined={!!lines[s.slug]}
+							class:asked={s.slug === asked}
+							class:selected={s.slug === selected}
+							class:wrong={s.slug === wrong}
+							class:correct={s.slug === correct || s.slug === right}
+							role={interactive ? 'button' : 'img'}
+							tabindex={interactive ? 0 : undefined}
+							aria-label={tx(area.names[s.slug])}
+							onkeydown={(e) => keys(e, s.slug)}
+						/>
+					{/each}
+					<!-- the marked shapes again on top, so no neighbour's seam covers their outline -->
+					{#each tiles.filter((s) => marks.includes(s.slug)) as s (s.slug)}<path
+							class="top"
+							aria-hidden="true"
+							d={s.d}
+							style:--fill={fill(s.slug)}
+							style:--outline={lines[s.slug]}
+							class:outlined={!!lines[s.slug]}
+							class:asked={s.slug === asked}
+							class:selected={s.slug === selected}
+							class:wrong={s.slug === wrong}
+							class:correct={s.slug === correct || s.slug === right}
+						/>{/each}
+					{#if shine}<g class="shine" clip-path="url(#{uid}-land)" aria-hidden="true"
+							><rect
+								width={area.drawing.width}
+								height={area.drawing.height}
+								fill="url(#{uid}-shine)"
+							/></g
+						>{/if}
+				</g>
 			</g>
 		</g>
+		{#each dots as tile (tile.slug)}
+			{@const p = screen(tile)}
+			<circle
+				aria-hidden="true"
+				cx={p.x}
+				cy={p.y}
+				r="5"
+				data-slug={tile.slug}
+				style:--fill={fill(tile.slug)}
+				class:asked={tile.slug === asked}
+				class:selected={tile.slug === selected}
+				class:wrong={tile.slug === wrong}
+				class:correct={tile.slug === correct || tile.slug === right}
+			/>
+		{/each}
 		<g class="names" aria-hidden="true"
 			>{#each names as l (l.slug)}{@const p = screen(l)}<text x={p.x} y={p.y}>{l.name}</text
 				>{/each}</g
@@ -572,16 +694,24 @@
 			bind:clientHeight={captionHeight}
 			style:left="{bubble?.x ?? 0}px"
 			style:top="{bubble?.y ?? 0}px"
-			>{#if captionHint}<strong>{caption}</strong><small>{captionHint}</small
-				>{:else}{caption}{/if}</span
+			>{#if captionFlag}<img src="/flags/{captionFlag}.svg" alt="" />{/if}{#if captionHint}<strong
+					>{caption}</strong
+				><small>{captionHint}</small>{:else}{caption}{/if}</span
 		>{/if}
 	<!-- KADASTR: a district’s up destination is its parent. -->
-	{#if inside && onnavigate}<button
+	{#if (inside || upFromRoot) && onnavigate}<button
 			class="btn back"
-			aria-label={t('zoomOut')}
-			onclick={() => onnavigate?.(area.up)}><PlaceInParent place={area.slug} on="panel" /></button
+			class:world-link={upFromRoot || continent}
+			aria-label={upFromRoot ? t('asia') : continent ? t('world') : t('zoomOut')}
+			onclick={() => onnavigate?.(upFromRoot ? 'osiyo' : area.up)}
+			><PlaceInParent
+				place={upFromRoot ? 'country-uz' : area.slug}
+				trim={!upFromRoot && !world}
+				on="panel"
+			/>{#if upFromRoot}<small>{t('asia')}</small>{:else if continent}<small>{t('world')}</small
+				>{/if}</button
 		>{/if}
-	{#if !browse && zoomed}<button
+	{#if (!browse || continent) && zoomed}<button
 			class="cap zoom"
 			aria-label={t('zoomOut')}
 			onclick={() => move(home, true)}>−</button
@@ -616,7 +746,11 @@
 		filter: drop-shadow(0 0 12px var(--map-glow)) drop-shadow(0 3px 0 var(--map-shadow));
 		touch-action: pan-y;
 	}
-	path {
+	svg.browse.continent {
+		touch-action: none;
+	}
+	path,
+	circle {
 		fill: var(--fill, var(--tile-b));
 		stroke: var(--seam);
 		stroke-width: 1.25;
@@ -643,7 +777,7 @@
 		pointer-events: none;
 	}
 	/* KADASTR: identify taps on the district's plain ground before checking for near misses. */
-	.district-ground path {
+	.plain-ground path {
 		pointer-events: fill;
 	}
 	.outlined {
@@ -730,6 +864,25 @@
 		width: 52px;
 		height: 52px;
 		padding: 6px;
+	}
+	.world-ground {
+		animation: none;
+	}
+	.world-link {
+		display: grid;
+		grid-template: minmax(0, 1fr) auto / 1fr;
+		gap: 0;
+	}
+	.world-link small {
+		font: 700 10px/1 var(--f-text);
+		text-transform: none;
+	}
+	.caption img {
+		width: 24px;
+		vertical-align: middle;
+		margin-inline-end: 6px;
+		border: 1px solid var(--seam);
+		border-radius: 2px;
 	}
 	.zoom {
 		bottom: max(12px, env(safe-area-inset-bottom));

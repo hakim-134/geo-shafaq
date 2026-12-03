@@ -14,7 +14,9 @@
 // the three on the map and in the list → "O‘ynash" → one round → its result), challenge (a finished game's link → two friends as guests play it → one leaderboard),
 // missed (a game guessed far off → "Adashgan ko‘chalarim" → found on the spot, each street leaves the
 // list until none is left), shop (a street found earns Barg; the shop: too little, then bought and worn;
-// the skins in a game, the frame in a room, a challenge won on the framed player's board).
+// the skins in a game, the frame in a room, a challenge won on the framed player's board),
+// world (Uzbekistan → Asia → Europe and back, Asia's countries, world flags and capitals,
+// Europe's flag keys, then a timed Africa quiz).
 //
 // Chrome runs headless with --disable-gpu (local.md §3) and a throwaway profile deleted at the
 // end, so the demo switch never reaches the owner's own Chrome. Screenshots, steps.json (the
@@ -37,7 +39,7 @@ const { values: args } = parseArgs({
 		views: { type: 'string', default: 'phone-light,phone-dark,laptop,laptop-dark' },
 		only: {
 			type: 'string',
-			default: 'solo,room,places,challenge,missed,shop,learn,mahallas,mavzes'
+			default: 'solo,room,places,challenge,missed,shop,learn,mahallas,mavzes,world'
 		},
 		chrome: { type: 'string', default: process.env.CHROME ?? '/usr/bin/google-chrome' }
 	}
@@ -1929,6 +1931,210 @@ async function mavzes(browser: Browser, view: View, dir: string) {
 	await ru.page.browserContext().close();
 }
 
+// P1111 3.4: explore the world, find countries, and match flags and capitals.
+async function world(browser: Browser, view: View, dir: string) {
+	const p = new Player(view, 'world', dir);
+	await p.open(browser);
+	let yandexHost = '';
+	await p.page.setRequestInterception(true);
+	p.page.on('request', (r) => {
+		const host = new URL(r.url()).hostname;
+		if (!/(^|\.)(yandex|yastatic|yandexcloud)\./i.test(host)) return r.continue();
+		yandexHost = host;
+		return r.abort();
+	});
+	p.begin();
+	const shot = async (name: string, note: string) => {
+		await sleep(400); // the atlas camera glides for 360 ms
+		await p.page.evaluate(() =>
+			Promise.all(
+				[...document.querySelectorAll<HTMLImageElement>('img[src^="/flags/"]')].map((img) =>
+					img.decode()
+				)
+			)
+		);
+		await p.shot('world', name, note);
+	};
+	const button = async (re: RegExp) => p.tap(await p.findText(re));
+	const square = async (label: string) => p.tap(await p.find(`button[aria-label="${label}"]`));
+	const heading = (title: string) => p.find(`aria/${title}[role="heading"]`);
+	const tile = (slug: string) => tapTile(p, slug);
+	async function root() {
+		await p.findText(/^Viloyatlar$/);
+		await p.find('button[aria-label="Osiyo"] svg path');
+	}
+
+	await p.go('/learn');
+	await root();
+	await shot('uzbekistan', 'Uzbekistan’s regions and the first learning card');
+	await square('Osiyo');
+	await heading('Osiyo davlatlari');
+	await p.find('.names text::-p-text(O‘zbekiston)'); // home, named on Asia's map
+	await shot('asia', 'Asia’s countries on the map and card');
+	await tile('country-jp');
+	await p.find('.caption::-p-text(Yaponiya)');
+	await shot('japan', 'Japan named in the map bubble');
+	await square('Dunyo');
+	await heading('Dunyo davlatlari');
+	const continents = await p.page.$$eval(
+		'svg[aria-label="Dunyo"] path[role="button"]',
+		(els) => els.length
+	);
+	if (continents !== 6) throw new Error(`Expected six continents, saw ${continents}`);
+	await shot('continents', 'All six continents on the world map');
+	await tile('yevropa');
+	await heading('Yevropa davlatlari');
+	await sleep(400); // measure the Vatican dot once Europe is in place
+	await p.tap(await p.find('circle[data-slug="country-va"]'));
+	await p.find('.caption::-p-text(Vatikan)');
+	await shot('vatican', 'The Vatican named after a tap on its dot');
+	await button(/^Bayroqlar$/);
+	await heading('Yevropa bayroqlari');
+	await tile('country-fr');
+	await p.find('.caption img[src="/flags/fr.svg"]');
+	await shot(
+		'europe-flags-card',
+		'Europe’s card switched to flags: a tap on France shows its flag'
+	);
+	await square('Dunyo');
+	await heading('Dunyo bayroqlari');
+	await tile('osiyo');
+	await heading('Osiyo bayroqlari');
+	await tile('country-uz');
+	await root();
+	await shot('uzbekistan-again', 'Uzbekistan’s regions after entering from Asia');
+
+	async function question(n: number) {
+		const pill = await p.find(`[data-question="${n}"][data-item]`);
+		return pill.evaluate((el) => ({
+			country: el.getAttribute('data-item')!.replace(/^(flag|capital)-/, 'country-'),
+			part: el.getAttribute('data-part')
+		}));
+	}
+	async function confirm(slug: string) {
+		for (let i = 0; i < 4; i++) {
+			// tapTile hits the label point (also the centre of a tiny country's dot). Wait past
+			// the double-tap window, or the next tap would answer instead of selecting.
+			await tile(slug);
+			await sleep(450);
+			if (await p.has(`[data-slug="${slug}"].selected`)) {
+				await button(/^tasdiqlash$/i);
+				return;
+			}
+			// A crowded first tap zooms. Measure the same place again after the glide.
+		}
+		throw new Error('Could not select ' + slug);
+	}
+	async function wrongCountry(target: string) {
+		const other = await p.find(
+			`path[role="button"][data-slug^="country-"]:not([data-slug="${target}"])`
+		);
+		return other.evaluate((el) => el.getAttribute('data-slug')!);
+	}
+	const key = (country: string, wrong = false) =>
+		p.find(
+			wrong
+				? `button[data-choice]:not([data-choice="${country}"]):enabled`
+				: `button[data-choice="${country}"]:enabled`
+		);
+	async function correction(target: string, name: string, note: string) {
+		await p.find(`path.correct[data-slug="${target}"]`);
+		await p.find('.caption::-p-text(Bu —)');
+		const next = await p.findText(/^davom etish$/i);
+		await shot(name, note);
+		await p.tap(next);
+	}
+	const result = () => p.find('aria/Xaritaga[role="link"]');
+	// Five places, plus one extra question for the miss in each learning level.
+	await p.go('/learn/countries-osiyo?mode=learn&kind=find&size=5');
+	for (let n = 1; n <= 6; n++) {
+		const { country } = await question(n);
+		await confirm(n === 1 ? await wrongCountry(country) : country);
+		if (n === 1)
+			await correction(
+				country,
+				'asia-correction',
+				'The missed country is named and the right one turns green'
+			);
+	}
+	await result();
+	await p.find('.misses svg path');
+	await shot('asia-end', 'Asia level one complete, with the missed country on the end card');
+
+	await p.go('/learn/flags-dunyo?mode=learn&kind=find&size=5');
+	for (let n = 1; n <= 6; n++) {
+		const { country, part } = await question(n);
+		if (!part) throw new Error('Missing continent for ' + country);
+		await p.find('::-p-text(Avval qit’asini toping)');
+		if (n === 1) {
+			await p.find('img[alt="Bayroqlar"]');
+			await shot('world-flag-continent', 'Find the continent for the flag in the pill');
+		}
+		await confirm(part);
+		await p.find('::-p-text(Endi davlatning o‘zini toping)');
+		if (n === 1) {
+			await shot('world-flag-country', 'The same flag now asks for its country');
+			const other = await wrongCountry(country);
+			await confirm(other);
+			await p.find(`.caption img[src="/flags/${other.slice('country-'.length)}.svg"]`);
+			await correction(
+				country,
+				'world-flag-correction',
+				'The bubble shows the flag of the country tapped'
+			);
+		} else await confirm(country);
+	}
+	await result();
+
+	await p.go('/learn/capitals-dunyo?mode=learn&kind=name&size=5');
+	for (let n = 1; n <= 6; n++) {
+		const { country } = await question(n);
+		if (n === 1) {
+			await p.find('::-p-text(Poytaxti qaysi?)');
+			await p.find(`path.asked[data-slug="${country}"]`);
+			await key(country);
+			await shot('world-capital-keys', 'The gold country and its capital-name choices');
+		}
+		await p.tap(await key(country, n === 1));
+		if (n === 1)
+			await correction(country, 'world-capital-correction', 'A wrong capital and the correct key');
+	}
+	await result();
+
+	await p.go('/learn/flags-yevropa?mode=learn&kind=name&size=10');
+	for (let n = 1; n <= 3; n++) {
+		const { country } = await question(n);
+		if (n === 1) {
+			await p.find('::-p-text(Bayrog‘i qaysi?)');
+			await p.find('button[data-choice] img');
+			await shot('europe-flag-keys', 'Choose a flag for the highlighted European country');
+		}
+		await p.tap(await key(country, n === 3));
+		if (n === 3)
+			await correction(
+				country,
+				'europe-flag-correction',
+				'The third answer shows the missed and correct flags'
+			);
+	}
+
+	await p.go('/learn/countries-afrika?mode=test&kind=find&size=5');
+	for (let n = 1; n <= 5; n++) {
+		const { country } = await question(n);
+		if (n === 3) {
+			await p.find('[data-question="3"] i');
+			await shot('africa-clock', 'Two answers in, the clock runs under the third country');
+		}
+		await confirm(country);
+	}
+	await heading('5 / 5');
+	await result();
+	await p.find('.mini svg path');
+	await shot('africa-result', 'Africa Sinov finished with its score and time');
+	await p.page.browserContext().close();
+	if (yandexHost) throw new Error('Learning tried to load ' + yandexHost);
+}
+
 // KADASTR: the mahallas and mavzes journeys draw the cadastre's borders.
 const JOURNEYS = {
 	solo,
@@ -1940,7 +2146,8 @@ const JOURNEYS = {
 	s6,
 	learn,
 	mahallas,
-	mavzes
+	mavzes,
+	world
 } as const;
 
 // Every journey makes new guests, and the API allows 30 an hour per address: a full run makes
@@ -1979,10 +2186,16 @@ async function main() {
 					await JOURNEYS[jn](browser, view, dir);
 					console.log(`✓ ${view.name} ${jn} (${Math.round((Date.now() - t) / 1000)} s)`);
 				} catch (e) {
-					// where in the journey it stopped: the first line of this file in the stack
-					const at = (e as Error).stack?.split('\n').find((l) => l.includes('playtest.ts'));
+					// where in the journey it stopped: this file's lines in the stack (the helper,
+					// then the journey's own step)
+					const at = (e as Error).stack
+						?.split('\n')
+						.filter((l) => l.includes('playtest.ts'))
+						.slice(0, 3)
+						.map((l) => l.trim().replace(/^at /, ''))
+						.join(' ← ');
 					problems.push(
-						`${view.name} ${jn}: FAILED: ${(e as Error).message}${at ? ' ' + at.trim() : ''}`
+						`${view.name} ${jn}: FAILED: ${(e as Error).message}${at ? ' at ' + at : ''}`
 					);
 					console.log(`✗ ${view.name} ${jn}: ${(e as Error).message}`);
 					for (const pg of await browser.pages())

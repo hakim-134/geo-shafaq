@@ -26,7 +26,7 @@ export function placeDetail(slug: string): Promise<Detail> {
 
 // The city face already draws the city and its surrounding districts in one coordinate system.
 // Only browse mode uses this extra tile. District quizzes use their own administrative children.
-async function loadParts(slug: string, browse: boolean) {
+export async function loadPlaceArea(slug: string, browse = false) {
 	const region = browse && slug === REGION;
 	const [country, drawing, detail, cityFace] = await Promise.all([
 		placeDrawing(COUNTRY),
@@ -65,6 +65,46 @@ async function loadParts(slug: string, browse: boolean) {
 		hints: undefined // KADASTR: district drawings supply the hints for tap captions.
 	};
 }
+export const WORLD = 'dunyo';
+const continents = [
+	'osiyo',
+	'yevropa',
+	'afrika',
+	'shimoliy-amerika',
+	'janubiy-amerika',
+	'okeaniya'
+];
+export const isWorldArea = (slug: string) => slug === WORLD || continents.includes(slug);
+
+// The continent uses its own projection. Fit it uniformly in its footprint on the world.
+function continentBox(frame: Schemas['Frame'], drawing: Schemas['PlaceMap']) {
+	const k = Math.min(frame.w / drawing.width, frame.h / drawing.height);
+	const w = drawing.width * k,
+		h = drawing.height * k;
+	return { x: frame.x + (frame.w - w) / 2, y: frame.y + (frame.h - h) / 2, w, h };
+}
+
+async function loadWorldArea(slug: string) {
+	const [world, drawing] = await Promise.all([placeDrawing(WORLD), placeDrawing(slug)]);
+	const continent = world.shapes.find((s) => s.slug === slug);
+	if (slug !== WORLD && !continent) throw new Error('Missing continent');
+	const box = continent
+		? continentBox(bounds(continent.d), drawing)
+		: { x: 0, y: 0, w: drawing.width, h: drawing.height };
+	return {
+		slug,
+		drawing,
+		name: continent?.name,
+		names: Object.fromEntries(drawing.shapes.map((s) => [s.slug, s.name])),
+		box,
+		up: WORLD,
+		credit: false,
+		hints: undefined,
+		surround: [],
+		surroundAt: ''
+	};
+}
+
 // KADASTR: at is in parent drawing units; Atlas cameras share country coordinates.
 export function frameBox(
 	parent: Schemas['Frame'],
@@ -84,11 +124,12 @@ export function cadastreTopic(topic: Schemas['QuizCard']['topic']) {
 // KADASTR: keep the entire parent under the selected drawing,
 // including the district's own unassigned ground.
 export async function loadArea(slug: string, browse = false, topic?: CadastreTopic) {
-	if (!topic) return loadParts(slug, browse);
+	if (isWorldArea(slug)) return loadWorldArea(slug);
+	if (!topic) return loadPlaceArea(slug, browse);
 	const [detail, drawing] = await Promise.all([placeDetail(slug), cadastreDrawing(slug, topic)]);
 	const up = detail.path.at(-1)?.slug;
 	if (!up) throw new Error('Missing district parent');
-	const parent = await loadParts(up, true);
+	const parent = await loadPlaceArea(up, true);
 	const { box } = parent;
 	return {
 		slug,
@@ -107,9 +148,11 @@ export async function loadArea(slug: string, browse = false, topic?: CadastreTop
 export type Area = Awaited<ReturnType<typeof loadArea>>;
 
 // KADASTR: city district cards share one frame; every card rests on the whole district.
-export function cadastreParts(area: Area, quiz: Schemas['Quiz']) {
-	if (!area.credit) return undefined;
-	const ids = new Set(quiz.items.map((item) => item.id));
+export function quizParts(area: Area, quiz: Schemas['Quiz']) {
+	if (!area.credit && !isWorldArea(area.slug)) return undefined;
+	const ids = new Set(
+		quiz.items.map((item) => (area.slug === WORLD ? item.part : (item.place ?? item.id)))
+	);
 	return {
 		tiles: area.drawing.shapes.filter((shape) => ids.has(shape.slug)),
 		ground: area.drawing.shapes.filter((shape) => !ids.has(shape.slug))

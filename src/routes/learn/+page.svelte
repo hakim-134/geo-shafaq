@@ -12,9 +12,13 @@
 	import { getQuiz } from '#lib/learn/save.js';
 	import { shades, bestScore } from '#lib/learn/progress.js';
 	import { shortName } from '#lib/maps/progress.js'; // KADASTR: compact quiz titles.
-	import { CITY, cadastreParts, cadastreTopic, loadArea, type Area } from '#lib/maps/area.js';
+	import { CITY, WORLD, quizParts, cadastreTopic, loadArea, type Area } from '#lib/maps/area.js';
 
 	let topic = $state(load('learn_topic', 'regions') === 'districts' ? 'districts' : 'regions');
+	const topics = ['countries', 'flags', 'capitals'] as const;
+	type WorldTopic = (typeof topics)[number];
+	const savedTopic = load('learn_world_topic', 'countries');
+	let worldTopic = $state<WorldTopic>(topics.find((topic) => topic === savedTopic) ?? 'countries');
 	let kind = $state(load('learn_kind', 'find') === 'name' ? 'name' : 'find');
 	let catalog = $state.raw<Schemas['QuizCard'][]>([]);
 	let area = $state.raw<Area>(),
@@ -39,7 +43,8 @@
 	const setName = (a: Area, key: 'quizMahallas' | 'quizMavzes') =>
 		t(key, { place: shortName(tx(a.name)), full: tx(a.name) });
 	const card = $derived(
-		sets.find((c) => c.id === mahallaChoice) ??
+		catalog.find((c) => c.area === at && c.topic === worldTopic) ??
+			sets.find((c) => c.id === mahallaChoice) ??
 			sets[0] ??
 			catalog.find((c) => c.area === at && c.topic === 'districts') ??
 			catalog.find((c) => c.id === 'uz-' + topic)
@@ -91,7 +96,8 @@
 		};
 	});
 	// KADASTR: use the same tiles and camera here as in the quiz.
-	const parts = $derived(area && quiz ? cadastreParts(area, quiz) : undefined);
+	const parts = $derived(area && quiz ? quizParts(area, quiz) : undefined);
+	const activeWorldTopic = $derived(topics.find((topic) => topic === quiz?.card.topic));
 	const best = $derived(quiz?.card.bests.find((b) => b.size === size));
 	const step = $derived(quiz ? quiz.card.levels.indexOf(size) : -1);
 	const stepKnown = $derived(!!quiz && quiz.items.slice(0, size).every((i) => i.known));
@@ -107,7 +113,14 @@
 		// KADASTR: allow time to read both names.
 		timer = setTimeout(() => (peek = ''), captionHint ? 4000 : 2000);
 	}
-	const captionHint = $derived(tx(area?.hints?.[peek])); // KADASTR: the tapped shape’s bridge.
+	// The world: on "Bayroqlar" a tapped country shows its flag, on "Poytaxtlar" its capital.
+	const peeked = $derived(quiz?.items.find((i) => (i.place ?? i.id) === peek));
+	const captionFlag = $derived(quiz?.card.topic === 'flags' ? peeked?.flag : undefined);
+	const captionHint = $derived(
+		quiz?.card.topic === 'capitals' && peeked?.capital
+			? t('quizCapital', { name: tx(peeked.capital) })
+			: tx(area?.hints?.[peek]) // KADASTR: the tapped shape’s bridge.
+	);
 	// KADASTR: a city district still awaiting borders shows its usual name bubble with the notice.
 	const caption = $derived(
 		area?.slug === CITY && peek && !enter.includes(peek)
@@ -127,6 +140,7 @@
 					{area}
 					{enter}
 					{parts}
+					learn
 					browse
 					onpick={quiz ? tap : undefined}
 					onnavigate={quiz ? explore : undefined}
@@ -134,6 +148,7 @@
 					selected={peek}
 					{caption}
 					{captionHint}
+					{captionFlag}
 				/>{/if}
 		</div>
 		<div class="side">
@@ -155,6 +170,23 @@
 									}}>{t(v === 'regions' ? 'quizRegions' : 'quizAll')}</button
 								>{/each}
 						</div>
+					{:else if activeWorldTopic}
+						<div class="segmented">
+							{#each topics as topic}
+								<button
+									aria-pressed={quiz.card.topic === topic}
+									onclick={() => {
+										worldTopic = topic;
+										save('learn_world_topic', topic);
+									}}>{t(topic)}</button
+								>
+							{/each}
+						</div>
+						<h1 class="d">
+							{t(area.slug === WORLD ? `${activeWorldTopic}World` : `${activeWorldTopic}Area`, {
+								place: tx(area.name)
+							})}
+						</h1>
 					{:else if area.credit}
 						<!-- KADASTR: switch between district quizzes in place. -->
 						{#if sets.length > 1}
