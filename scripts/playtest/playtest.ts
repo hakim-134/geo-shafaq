@@ -341,11 +341,11 @@ async function solo(browser: Browser, view: View, dir: string) {
 
 	// my map: the profile's big picture; a tap on a district shows its streets
 	await p.tap(await p.findText(/Profil$/i));
-	await p.find('figure.city path.shape');
+	await p.find('.my-map path[data-slug]');
 	await sleep(1200);
 	await p.page.evaluate(() => scrollTo(0, 0));
-	await p.shot(J, 'my-map', 'the profile: the districts played are gold');
-	await p.tap(await p.find('figure.city path.shape[aria-label="Chilonzor tumani"]'));
+	await p.shot(J, 'my-map', 'the profile: districts with learned streets are gold');
+	await tapTile(p, 'chilonzor-tumani');
 	await sleep(1000);
 	await p.shot(J, 'my-map-district', 'a tap on Chilonzor: its streets, and play there');
 	await p.page.close();
@@ -498,27 +498,17 @@ async function room(browser: Browser, view: View, dir: string) {
 
 	host.begin();
 	await host.go('/');
-	const pickerBoxes = () =>
-		host.page.$$eval('.picker-map, .picker-place', (parts) =>
-			parts.map((part) => {
-				const { x, y, width, height } = part.getBoundingClientRect();
-				return [x, y, width, height];
-			})
-		);
-	await sleep(1500);
-	const soloBoxes = await pickerBoxes();
+	const checkMapPage = async (tab: string) => {
+		if (view.height < 560) return;
+		const overflow = await host.page.$eval('.content', (el) => el.scrollHeight - el.clientHeight);
+		if (overflow > 0) problems.push(view.name + ' ' + tab + ': page scrolls by ' + overflow + 'px');
+	};
+	await host.find('.picker-map path[data-slug]');
+	await checkMapPage('home');
 	await host.tap(await host.findText(/(?:^|\s)Do‘stlar$/i));
 	await host.page.waitForFunction(() => location.pathname.startsWith('/room/'), { timeout: 15000 });
 	await host.findText(/^Boshlash$/i);
-	if (view.phone) {
-		const lobbyBoxes = await pickerBoxes();
-		if (
-			soloBoxes.length !== 2 ||
-			lobbyBoxes.length !== 2 ||
-			lobbyBoxes.some((box, i) => box.some((px, k) => Math.abs(px - soloBoxes[i][k]) > 4))
-		)
-			problems.push(view.name + ' room: the map or picked places moved on switching tabs');
-	}
+	await checkMapPage('lobby');
 	await host.shot(J, 'lobby-alone', 'the host has a map and one seat');
 	if (await host.has('input.link'))
 		problems.push(view.name + ' room: opened the share sheet on entry');

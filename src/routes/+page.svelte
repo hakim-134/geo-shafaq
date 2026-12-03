@@ -183,10 +183,10 @@
 
 <svelte:head><title>GeoShafaq — {t('heroTitle')}</title></svelte:head>
 
-<div class="home">
+<div class="map-page home">
 	<GameBar />
 
-	<main class="grid picker-layout">
+	<main class="grid">
 		<p class="greet">
 			{t(greeting())}{#if me}, <b>{me.user.name}</b>{:else}!{/if}
 		</p>
@@ -311,22 +311,19 @@
 <style>
 	/* a phone: one column, with the same map tracks as the room lobby */
 	.home {
-		min-height: 100%;
 		max-width: 560px;
 		margin: 0 auto;
 		padding: 0 16px 8px;
-		display: flex;
-		flex-direction: column;
 	}
 	.grid {
-		flex: 1;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: var(--picker-band-height) var(--picker-map-height) repeat(7, auto);
+		grid-template-rows: auto minmax(0, 1fr) repeat(7, auto);
 		grid-template-areas: 'greet' 'hero' 'place' 'rules' 'go' 'state' 'count' 'last' 'credits';
 	}
 	.greet {
 		grid-area: greet;
+		padding-block: 4px;
 		align-self: center;
 		font-size: 15px;
 		font-weight: 600;
@@ -584,8 +581,33 @@
 	}
 
 	@media (max-height: 700px) and (max-width: 960px) {
-		.credits {
-			margin-top: 8px;
+		.rules {
+			min-height: 34px;
+			margin: 0 0 2px;
+		}
+		.last {
+			flex-direction: row;
+			justify-content: center;
+			flex-wrap: wrap;
+			column-gap: 8px;
+			margin-top: 2px;
+			font-size: 12px;
+		}
+		.save {
+			min-height: 30px;
+			font-size: inherit;
+		}
+		.play-text {
+			flex-direction: row;
+			gap: 8px;
+		}
+		.count,
+		.credits,
+		.state {
+			margin-top: 4px;
+		}
+		.play {
+			height: 48px;
 		}
 	}
 
@@ -594,15 +616,12 @@
 	@media (min-width: 961px) {
 		.home {
 			max-width: none;
-			height: 100%;
-			min-height: 600px;
 			padding: 0 40px 18px;
 		}
 		.grid {
-			min-height: 0;
 			grid-template-columns: min(36vw, 400px) minmax(0, 1fr);
 			column-gap: 28px;
-			grid-template-rows: 1fr auto auto auto auto auto auto auto 1fr auto;
+			grid-template-rows: 1fr auto minmax(0, max-content) repeat(5, auto) 1fr auto;
 			grid-template-areas:
 				'. hero'
 				'greet hero'

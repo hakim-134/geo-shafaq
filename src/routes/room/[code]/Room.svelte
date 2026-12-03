@@ -667,123 +667,117 @@
 {:else if !st || (!st.joined && st.phase !== 'lobby')}
 	<Loader text={t('connecting')} />
 {:else if st.phase === 'lobby'}
-	<div class="lobby-page">
+	<div class="map-page lobby-page">
 		<div class="lobby-top"><GameBar /></div>
-		<main class="lobby page-with-actions">
-			<div class="lobby-content picker-layout page-scroll">
-				<section class="players" aria-label={t('players')}>
-					{#if players.length}
-						<div class="players-count" aria-label={t('players') + ': ' + players.length}>
-							<span aria-hidden="true">👥</span> <b class="d">{fmtNum(players.length)}</b>
-						</div>
-					{/if}
-					<ul>
-						{#each players as p, i (p.id)}
-							<li class:off={!p.online} class:me={p.id === st.you}>
-								{#snippet face()}
-									<span class="avatar ring" style:--ring={playerColor(i)} data-frame={p.frame}>
-										<em class="pc"></em>
-										{p.avatar}
-										{#if p.id === st?.host}<span class="crown" aria-hidden="true">👑</span>{/if}
-									</span>
-									<span class="name" use:fitPlayerName={p.name}
-										>{#if p.guest && p.id === st?.you}{@const cut =
-												p.name.lastIndexOf(' ') + 1}{p.name.slice(0, cut)}<span class="nowrap"
-												>{p.name.slice(cut)}&nbsp;<svg
-													class="icon pencil"
-													viewBox="0 0 24 24"
-													aria-hidden="true"><path d="m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4" /></svg
-												></span
-											>{:else}{p.name}{/if}</span
-									>
-								{/snippet}
-								{#if p.id === st.you || isHost}
-									<button
-										class="player"
-										onclick={() => (p.id === st?.you ? startNaming() : (target = p))}
-										aria-label={p.id === st.you ? t('changeName') : p.name + ': ' + t('playerMenu')}
-										>{@render face()}</button
-									>
-								{:else}
-									<a class="player" href={'/u/' + p.id}>{@render face()}</a>
-								{/if}
-							</li>
-						{/each}
-						{#if players.length < st.maxPlayers}
-							<li class="slot">
-								<button class="player" onclick={invite} aria-label={t('inviteTitle')}>
-									<span class="avatar empty">{@render inviteIcon()}</span>
-								</button>
-							</li>
-						{/if}
-					</ul>
-				</section>
-
-				<Picker
-					current={st.map}
-					onchange={setMap}
-					readonly={!isHost}
-					busy={busy || settingsOpen}
-					bind:changing={changingMap}
-					defaultPick={!picked && st.map.slug === 'tashkent-streets'}
-					shared
-				/>
-
-				{#snippet facts()}<RulesFacts choice={choiceFrom(st.rules, st.map.slug)} />{/snippet}
-				{#if isHost}
-					<button
-						class="rules"
-						onclick={openSettings}
-						disabled={busy || changingMap}
-						aria-label={t('changeRules')}
-					>
-						{@render facts()}
-						<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-					</button>
-				{:else}
-					<div class="rules">{@render facts()}</div>
-				{/if}
-
-				<section class="invite">
-					<button
-						class="btn invite-btn"
-						class:btn-sky={isHost && players.length < 2}
-						class:btn-chip={!isHost || players.length > 1}
-						onclick={invite}
-					>
-						{#if copied}
-							<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"
-								><path d="m5 12.5 4.5 4.5L19 7" /></svg
-							>
-							<span class="lbl">{t('linkCopied')}</span>
-						{:else}
-							{@render inviteIcon()}
-							<span class="lbl">{t('inviteTitle')}</span>
-						{/if}
-					</button>
-					<div class="plate-row">
-						<RoomPlate {code} />
-						<button
-							class="icon-btn qr-btn"
-							onclick={() => (qrOpen = true)}
-							aria-label={t('qrCode')}
-						>
-							<svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
-								<rect x="3.5" y="3.5" width="7" height="7" rx="1" />
-								<rect x="13.5" y="3.5" width="7" height="7" rx="1" />
-								<rect x="3.5" y="13.5" width="7" height="7" rx="1" />
-								<path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM18 14h2.5M14 18v2.5" />
-							</svg>
-						</button>
+		<main class="lobby">
+			<section class="players" aria-label={t('players')}>
+				{#if players.length}
+					<div class="players-count" aria-label={t('players') + ': ' + players.length}>
+						<span aria-hidden="true">👥</span> <b class="d">{fmtNum(players.length)}</b>
 					</div>
-				</section>
-
-				<div class="lobby-links">
-					{#if isHost}
-						<button class="link-btn" onclick={() => (codeOpen = true)}>{t('haveCode')}</button>
+				{/if}
+				<ul>
+					{#each players as p, i (p.id)}
+						<li class:off={!p.online} class:me={p.id === st.you}>
+							{#snippet face()}
+								<span class="avatar ring" style:--ring={playerColor(i)} data-frame={p.frame}>
+									<em class="pc"></em>
+									{p.avatar}
+									{#if p.id === st?.host}<span class="crown" aria-hidden="true">👑</span>{/if}
+								</span>
+								<span class="name" use:fitPlayerName={p.name}
+									>{#if p.guest && p.id === st?.you}{@const cut =
+											p.name.lastIndexOf(' ') + 1}{p.name.slice(0, cut)}<span class="nowrap"
+											>{p.name.slice(cut)}&nbsp;<svg
+												class="icon pencil"
+												viewBox="0 0 24 24"
+												aria-hidden="true"><path d="m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4" /></svg
+											></span
+										>{:else}{p.name}{/if}</span
+								>
+							{/snippet}
+							{#if p.id === st.you || isHost}
+								<button
+									class="player"
+									onclick={() => (p.id === st?.you ? startNaming() : (target = p))}
+									aria-label={p.id === st.you ? t('changeName') : p.name + ': ' + t('playerMenu')}
+									>{@render face()}</button
+								>
+							{:else}
+								<a class="player" href={'/u/' + p.id}>{@render face()}</a>
+							{/if}
+						</li>
+					{/each}
+					{#if players.length < st.maxPlayers}
+						<li class="slot">
+							<button class="player" onclick={invite} aria-label={t('inviteTitle')}>
+								<span class="avatar empty">{@render inviteIcon()}</span>
+							</button>
+						</li>
 					{/if}
-					{#if st.joined}<button class="link-btn leave" onclick={leave}>{t('leave')}</button>{/if}
+				</ul>
+			</section>
+
+			<Picker
+				current={st.map}
+				onchange={setMap}
+				readonly={!isHost}
+				busy={busy || settingsOpen}
+				bind:changing={changingMap}
+				defaultPick={!picked && st.map.slug === 'tashkent-streets'}
+				shared
+			/>
+
+			{#snippet facts()}<RulesFacts choice={choiceFrom(st.rules, st.map.slug)} />{/snippet}
+			{#if isHost}
+				<button
+					class="rules"
+					onclick={openSettings}
+					disabled={busy || changingMap}
+					aria-label={t('changeRules')}
+				>
+					{@render facts()}
+					<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+				</button>
+			{:else}
+				<div class="rules">{@render facts()}</div>
+			{/if}
+
+			<section class="invite">
+				<button
+					class="btn invite-btn"
+					class:btn-sky={isHost && players.length < 2}
+					class:btn-chip={!isHost || players.length > 1}
+					onclick={invite}
+				>
+					{#if copied}
+						<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"
+							><path d="m5 12.5 4.5 4.5L19 7" /></svg
+						>
+						<span class="lbl">{t('linkCopied')}</span>
+					{:else}
+						{@render inviteIcon()}
+						<span class="lbl">{t('inviteTitle')}</span>
+					{/if}
+				</button>
+				<div class="plate-row">
+					<RoomPlate {code} />
+					<button class="icon-btn qr-btn" onclick={() => (qrOpen = true)} aria-label={t('qrCode')}>
+						<svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
+							<rect x="3.5" y="3.5" width="7" height="7" rx="1" />
+							<rect x="13.5" y="3.5" width="7" height="7" rx="1" />
+							<rect x="3.5" y="13.5" width="7" height="7" rx="1" />
+							<path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM18 14h2.5M14 18v2.5" />
+						</svg>
+					</button>
 				</div>
+			</section>
+
+			<div class="lobby-links">
+				{#if isHost}
+					<button class="link-btn" onclick={() => (codeOpen = true)}>{t('haveCode')}</button>
+				{/if}
+				{#if st.joined}<button class="link-btn leave" onclick={leave}>{t('leave')}</button>{/if}
 			</div>
 
 			<div class="go">
@@ -1170,25 +1164,22 @@
 <style>
 	.lobby-page {
 		max-width: 560px;
-		height: 100%;
 		margin: 0 auto;
-		display: grid;
-		grid-template-rows: auto minmax(0, 1fr);
 	}
 	.lobby-top {
 		padding-inline: 16px;
 	}
-	.lobby-content {
+	.lobby {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: var(--picker-band-height) var(--picker-map-height) repeat(4, auto);
-		grid-template-areas: 'players' 'map' 'place' 'rules' 'invite' 'links';
+		grid-template-rows: auto minmax(0, 1fr) repeat(5, auto);
+		grid-template-areas: 'players' 'map' 'place' 'rules' 'invite' 'links' 'go';
 		padding: 0 16px 4px;
 	}
-	.lobby-content > :global(.picker-place) {
+	.lobby > :global(.picker-place) {
 		grid-area: place;
 	}
-	.lobby-content > :global(.picker-map) {
+	.lobby > :global(.picker-map) {
 		grid-area: map;
 	}
 	.players {
@@ -1391,6 +1382,7 @@
 		color: var(--red-on-ground);
 	}
 	.go {
+		grid-area: go;
 		width: 100%;
 	}
 	.btn-play {
@@ -1821,19 +1813,16 @@
 	/* ---------- a laptop ---------- */
 	@media (min-width: 961px) {
 		.lobby-page {
-			display: block;
 			max-width: 1500px;
-			height: auto;
 			padding: 0 28px 18px;
 		}
 		.lobby-top {
 			padding-inline: 0;
 		}
 		.lobby {
-			height: auto;
-			min-height: max(460px, calc(100dvh - 96px));
+			padding: 0;
 			grid-template-columns: minmax(260px, 350px) minmax(0, 1fr);
-			grid-template-rows: 1fr auto auto auto auto auto auto 1fr;
+			grid-template-rows: 1fr auto minmax(0, max-content) repeat(4, auto) 1fr;
 			grid-template-areas:
 				'. map'
 				'players map'
@@ -1844,15 +1833,6 @@
 				'go map'
 				'. map';
 			column-gap: 24px;
-		}
-		.lobby-content {
-			display: contents;
-		}
-		.lobby-content > :global(.picker-map) {
-			margin-inline: 0;
-		}
-		.go {
-			grid-area: go;
 		}
 		.invite {
 			justify-items: start;
@@ -1868,11 +1848,52 @@
 	}
 
 	@media (max-width: 960px) {
+		.invite {
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+			margin: 2px 0;
+		}
+		.invite-btn {
+			width: 100%;
+			padding-inline: 6px;
+			gap: 4px;
+			font-size: 14px;
+			line-height: 1.15;
+		}
 		.go {
 			display: flex;
 			justify-content: center;
-			padding: 6px 16px 8px;
+			padding: 6px 0 8px;
 			background: linear-gradient(180deg, transparent, var(--ground-bot) 34%);
+		}
+	}
+
+	@media (max-height: 700px) and (max-width: 960px) {
+		.players .avatar {
+			width: 36px;
+			height: 36px;
+			font-size: 21px;
+		}
+		.player {
+			gap: 3px;
+		}
+		.rules,
+		.lobby-links button {
+			min-height: 32px;
+		}
+		.plate-row {
+			gap: 4px;
+		}
+		.qr-btn {
+			width: 36px;
+			height: 40px;
+		}
+		.go {
+			padding-block: 2px 4px;
+		}
+		.btn-play {
+			height: 46px;
+			min-height: 46px;
 		}
 	}
 

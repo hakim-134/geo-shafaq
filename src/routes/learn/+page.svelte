@@ -131,9 +131,9 @@
 </script>
 
 <svelte:head><title>{t('tabLearn')} · GeoShafaq</title></svelte:head>
-<div class="learn">
+<div class="map-page learn">
 	<GameBar />
-	<main class="picker-layout">
+	<main>
 		<div class="atlas">
 			<!-- KADASTR: enter only districts with mahalla cards. -->
 			{#if area}<Atlas
@@ -263,9 +263,20 @@
 		margin: auto;
 		padding: 0 16px 16px;
 	}
+	main {
+		display: grid;
+		grid-template-rows: minmax(0, 1fr) auto;
+	}
 	.atlas {
-		height: var(--picker-map-height, 32dvh);
-		min-height: 220px;
+		min-height: 0;
+	}
+	@media (max-height: 559px) {
+		.atlas {
+			min-height: 200px;
+		}
+		main {
+			grid-template-rows: minmax(200px, 1fr) auto;
+		}
 	}
 	.side,
 	.card {
@@ -341,17 +352,33 @@
 		font-size: 12px;
 		color: var(--ink-2);
 	}
+	@media (max-width: 960px) and (max-height: 700px) {
+		.learn {
+			padding-bottom: 8px;
+		}
+		.card {
+			gap: 6px;
+			padding: 10px;
+		}
+		.card p,
+		.level {
+			margin: 0;
+		}
+		.segmented button {
+			min-height: 34px;
+		}
+		.actions .btn {
+			height: 44px;
+			padding-inline: 12px;
+		}
+	}
 	@media (min-width: 961px) {
 		.learn {
 			max-width: none;
 			padding: 0 40px 16px;
-			height: 100%;
-			display: flex;
-			flex-direction: column;
 		}
 		main {
-			flex: 1;
-			display: grid;
+			grid-template-rows: minmax(min-content, 1fr);
 			grid-template-columns: min(36vw, 400px) minmax(0, 1fr);
 			gap: 28px;
 			align-items: center;
@@ -359,8 +386,7 @@
 		.atlas {
 			grid-column: 2;
 			grid-row: 1;
-			height: 100%;
-			min-height: 400px;
+			align-self: stretch;
 		}
 		.side {
 			grid-column: 1;

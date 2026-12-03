@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from 'svelte';
+	import { fade } from 'svelte/transition';
+	import { prefersReducedMotion } from 'svelte/motion';
+	import { fitName, visibleNames, type Camera, type Rect, type MapName } from './names.js';
 	import PlaceInParent, { pieces, points } from '#lib/maps/PlaceInParent.svelte';
 	import MahallaCredit from './MahallaCredit.svelte'; // KADASTR: map attribution.
 	import { COUNTRY } from '#lib/maps/picks.js';
@@ -63,17 +66,17 @@
 	} = $props();
 
 	type Point = { x: number; y: number };
-	type Camera = Point & { k: number };
-	type Rect = Point & { w: number; h: number };
 	const uid = $props.id();
 	const TOP = 68; // the pill over a quiz map
 	const head = $derived(Math.max(headroom, TOP + (area.credit ? 18 : 0))); // KADASTR: the source under the pill.
-	let width = $state(0),
+	let fitWidth = $state(0),
+		width = $state(0),
 		height = $state(0);
+	const inset = $derived((width - fitWidth) / 2);
 	let svg: SVGSVGElement;
 	let captionWidth = $state(0),
 		captionHeight = $state(0),
-		fontsReady = $state(false);
+		fontVersion = $state(0);
 	let camera = $state<Camera>({ x: 0, y: 0, k: 1 });
 	let positioned = false,
 		frame = 0;
@@ -84,7 +87,7 @@
 	// the world's neighbours (faded out inside the continent's frame) and a quiz's own ground
 	const worldGround = $derived('ground' in area.drawing ? (area.drawing.ground ?? []) : []);
 	const ground = $derived(parts?.ground ?? []); // KADASTR: the district's mahallas outside the set.
-	// On Asia's map, Uzbekistan is home: outlined and always named, the way back in.
+	// On Asia's map, Uzbekistan is home: outlined, the way back in.
 	const HOME = 'country-uz';
 	const homeMark = $derived(learn && browse && area.slug === 'osiyo');
 	const lines = $derived(homeMark ? { ...outlines, [HOME]: 'var(--ring-deep)' } : outlines);
@@ -127,19 +130,22 @@
 			const k = Math.min(Math.max(32, w) / box.w, Math.max(32, h) / box.h);
 			return {
 				k,
-				x: left + w / 2 - (box.x + box.w / 2) * k,
+				x: inset + left + w / 2 - (box.x + box.w / 2) * k,
 				y: upper + h / 2 - (box.y + box.h / 2) * k
 			};
 		};
-		const whole = fit(14, top, width - 28, height - top - bottom);
+		const whole = fit(14, top, fitWidth - 28, height - top - bottom);
 		// The world's squares never cover land (Turkey on Asia's map): the map sits beside the
 		// square or under it, whichever leaves it bigger.
 		if (!(browse && onnavigate && (continent || upFromRoot))) return whole;
 		const SQUARE = 76;
-		const beside = fit(SQUARE, top, width - SQUARE - 14, height - top - bottom);
-		const under = fit(14, SQUARE, width - 28, height - SQUARE - bottom);
+		const beside = fit(SQUARE, top, fitWidth - SQUARE - 14, height - top - bottom);
+		const under = fit(14, SQUARE, fitWidth - 28, height - SQUARE - bottom);
 		return beside.k >= under.k ? beside : under;
 	});
+	const maxZoom = $derived(
+		browse ? Math.min(24, Math.max(4, 48 / (home.k * Math.min(...tiles.map((t) => t.span))))) : 24
+	);
 	function move(to: Camera, animate: boolean) {
 		cancelAnimationFrame(frame);
 		if (!animate || !positioned || matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -150,12 +156,16 @@
 			const step = (now: number) => {
 				const u = Math.min(1, (now - time) / 360),
 					v = 1 - (1 - u) ** 3;
+				if (u === 1) {
+					camera = to;
+					return;
+				}
 				camera = {
 					k: start.k + (to.k - start.k) * v,
 					x: start.x + (to.x - start.x) * v,
 					y: start.y + (to.y - start.y) * v
 				};
-				if (u < 1) frame = requestAnimationFrame(step);
+				frame = requestAnimationFrame(step);
 			};
 			frame = requestAnimationFrame(step);
 		}
@@ -167,7 +177,7 @@
 		previousWorld = world;
 		const target = home;
 		void reset;
-		if (width && height)
+		if (fitWidth && width && height)
 			untrack(() => {
 				move(target, !jump);
 				if (jump && !matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -206,10 +216,14 @@
 			});
 	});
 	onMount(() => {
-		void document.fonts?.ready.then(() => (fontsReady = true));
+		const fontsLoaded = () => fontVersion++;
+		void document.fonts.ready.then(fontsLoaded);
+		document.fonts.addEventListener('loadingdone', fontsLoaded);
+		return () => document.fonts.removeEventListener('loadingdone', fontsLoaded);
 	});
 	onDestroy(() => cancelAnimationFrame(frame));
-	const zoomed = $derived(camera.k > home.k * 1.02);
+	const isZoomed = (at: Camera) => at.k > home.k * (browse ? 1 : 1.02);
+	const zoomed = $derived(isZoomed(camera));
 	const screen = (p: Point) => ({ x: p.x * camera.k + camera.x, y: p.y * camera.k + camera.y });
 	const onScreen = (r: Rect): Rect => ({
 		x: r.x * camera.k + camera.x,
@@ -230,147 +244,119 @@
 		[asked, selected, wrong, correct, right, ...Object.keys(lines)].filter(Boolean)
 	);
 
-	// Names (the tab, inside a part), measured in the page's own font.
-	let measurer: CanvasRenderingContext2D | null | undefined;
-	function textWidth(text: string) {
-		measurer ??= document.createElement('canvas').getContext('2d');
-		if (!measurer) return text.length * 7;
-		const family = getComputedStyle(document.documentElement).getPropertyValue('--f-text');
-		measurer.font = `700 12px ${family || 'sans-serif'}`;
-		return measurer.measureText(text).width;
-	}
-	// even-odd, as the shapes are filled: a hole (Tashkent city in its region) is outside
-	function inFill(rings: [number, number][][], x: number, y: number) {
-		let hit = false;
-		for (const ring of rings)
-			for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-				const [xi, yi] = ring[i],
-					[xj, yj] = ring[j];
-				if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
-			}
-		return hit;
-	}
-	const rings = $derived(
-		browse && (inside || area.slug === WORLD)
-			? Object.fromEntries(own.map((s) => [s.slug, pieces(s.d).map(points)]))
-			: {}
-	);
-	// Measured once for the map at rest (the browse map only ever rests at home), kept in the
-	// map's own units, so a glide moves them with the shapes. A name lies whole inside its own
-	// shape: on its label point, or where its shape has room nearest to it; otherwise it is not
-	// drawn and shows only in the tap bubble.
-	const labels = $derived.by(() => {
-		if (!browse || !(inside || area.slug === WORLD) || !width || !height) return [];
-		void fontsReady;
-		const at = home;
-		const placed: (Rect & { slug: string; name: string })[] = [];
-		const fits = (slug: string, r: Rect) => {
-			const steps = Math.max(2, Math.ceil(r.w / 7));
-			for (const fy of [0.5, 0, 1])
-				for (let i = 0; i <= steps; i++) {
-					const mx = (r.x + (r.w * i) / steps - at.x) / at.k,
-						my = (r.y + r.h * fy - at.y) / at.k;
-					if (!inFill(rings[slug] ?? [], (mx - box.x) / sx, (my - box.y) / sy)) return false;
-				}
-			return true;
-		};
-		const free = (r: Rect) =>
-			r.x >= 4 &&
-			r.y >= 4 &&
-			r.x + r.w <= width - 4 &&
-			r.y + r.h <= height - 4 &&
-			!(onnavigate && r.x < 64 && r.y < 64) && // under the way back
-			!placed.some((p) => r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
-		for (const tile of tiles) {
+	// Measure once per map, font and size. Keep the rings for fitting names in a cropped view.
+	const compactWorld = $derived(area.slug === WORLD && fitWidth <= 430);
+	const fontSize = $derived(compactWorld ? 11 : 12);
+	const labels = $derived.by((): MapName[] => {
+		if (!browse || !fitWidth || !width || !height) return [];
+		void fontVersion;
+		const measure = document.createElement('canvas').getContext('2d');
+		if (!measure) return [];
+		const family = getComputedStyle(svg).getPropertyValue('--f-text');
+		measure.font = `700 ${fontSize}px ${family || 'sans-serif'}`;
+		const ordered = [...tiles].sort((a, b) => b.main.w * b.main.h - a.main.w * a.main.h);
+		const fitted: MapName[] = [];
+		for (const tile of ordered) {
 			const fullName = tx(area.names[tile.slug]);
 			const name = world ? fullName : shortName(fullName);
 			if (!name) continue;
-			const w = textWidth(name) + 4,
-				h = 14,
-				b = {
-					x: tile.main.x * at.k + at.x,
-					y: tile.main.y * at.k + at.y,
-					w: tile.main.w * at.k,
-					h: tile.main.h * at.k
-				};
-			const cx = tile.x * at.k + at.x,
-				cy = tile.y * at.k + at.y;
-			if (homeMark && tile.slug === HOME) {
-				// home is named even where its name is wider than its shape: just above it
-				const r = { x: cx - w / 2, y: b.y - h - 2, w, h };
-				if (free(r))
-					placed.push({
-						slug: HOME,
-						name,
-						x: (cx - at.x) / at.k,
-						y: (r.y + h / 2 - at.y) / at.k,
-						w,
-						h
-					});
-				continue;
-			}
-			if (w > b.w || h > b.h) continue;
-			const spots: (Rect & { d: number })[] = [{ x: cx - w / 2, y: cy - h / 2, w, h, d: 0 }];
-			for (let y = b.y; y + h <= b.y + b.h; y += 5)
-				for (let x = b.x; x + w <= b.x + b.w; x += 5)
-					spots.push({ x, y, w, h, d: Math.hypot(x + w / 2 - cx, y + h / 2 - cy) });
-			spots.sort((a, b) => a.d - b.d);
-			const spot = spots.find((r) => free(r) && fits(tile.slug, r));
-			if (spot)
-				placed.push({
-					slug: tile.slug,
-					name,
-					x: (spot.x + w / 2 - at.x) / at.k,
-					y: (spot.y + h / 2 - at.y) / at.k,
-					w,
-					h
-				});
-		}
-		return placed;
-	});
-
-	// The bubble sits above or below the shape it is about, whole, never on it;
-	// where both have room, on the side that hides fewer names.
-	const anchor = $derived(tiles.find((s) => s.slug === (wrong || selected || correct || asked)));
-	const bubble = $derived.by(() => {
-		if (!anchor || !caption) return null;
-		const main = onScreen(anchor.main);
-		const left = main.x,
-			right = main.x + main.w;
-		const top = main.y,
-			bottom = main.y + main.h;
-		const w = captionWidth,
-			h = captionHeight,
-			gap = 8;
-		const upper = browse ? 12 : head + 4,
-			lower = height - (browse ? 12 : Math.max(12, foot));
-		const x = Math.min(width - 12 - w / 2, Math.max(12 + w / 2, (left + right) / 2));
-		const above = top - gap - h / 2,
-			below = bottom + gap + h / 2;
-		const hides = (y: number) =>
-			labels.filter((l) => {
-				const p = screen(l);
-				return Math.abs(p.x - x) < (l.w + w) / 2 && Math.abs(p.y - y) < (l.h + h) / 2;
-			}).length;
-		const fitsAbove = above - h / 2 >= upper,
-			fitsBelow = below + h / 2 <= lower;
-		if (fitsAbove && fitsBelow) return { x, y: hides(below) < hides(above) ? below : above };
-		if (fitsAbove) return { x, y: above };
-		if (fitsBelow) return { x, y: below };
-		return { x, y: top - upper > lower - bottom ? upper + h / 2 : lower - h / 2 };
-	});
-
-	// a name the bubble would cover steps aside while the bubble shows
-	const names = $derived(
-		labels.filter((l) => {
-			if (!bubble) return true;
-			const p = screen(l);
-			return (
-				Math.abs(p.x - bubble.x) >= (l.w + captionWidth) / 2 ||
-				Math.abs(p.y - bubble.y) >= (l.h + captionHeight) / 2
+			const w = measure.measureText(name).width + (compactWorld ? 2 : 4),
+				h = compactWorld ? 12 : 14;
+			const rings = pieces(tile.d).map((piece) =>
+				points(piece).map(([x, y]): [number, number] => [box.x + x * sx, box.y + y * sy])
 			);
-		})
-	);
+			let main = tile.main;
+			if (continent) {
+				// The continent mask cuts off land outside its projection frame.
+				const x = Math.max(main.x, box.x),
+					y = Math.max(main.y, box.y);
+				main = {
+					x,
+					y,
+					w: Math.min(main.x + main.w, box.x + box.w) - x,
+					h: Math.min(main.y + main.h, box.y + box.h) - y
+				};
+			}
+			// Tiny holes in the world's mainland leave narrow rows for names on a phone.
+			const fit = fitName(rings, main, tile, w, h, home.k, maxZoom, compactWorld ? 0.25 : 5);
+			if (fit) fitted.push({ ...fit, name, slug: tile.slug, rings, main, w, h });
+		}
+		return fitted;
+	});
+
+	let touching = $state(false);
+	let rested = $state.raw<{ at: Camera; area: Area }>();
+	$effect(() => {
+		if (!browse || touching) return;
+		const snapshot = { at: camera, area };
+		const timer = setTimeout(() => (rested = snapshot), 120);
+		return () => clearTimeout(timer);
+	});
+	const still = $derived(rested?.area === area ? rested.at : undefined);
+	const back = $derived(!!((inside || upFromRoot) && onnavigate));
+	// KADASTR: reserve the actual attribution footprint, including when the language changes.
+	let creditWidth = $state(0),
+		creditHeight = $state(0);
+	const obstacles = $derived.by(() => {
+		const rects: Rect[] = [];
+		if (back) rects.push({ x: inset + 6, y: 6, w: 52, h: 52 });
+		if (still && isZoomed(still)) rects.push({ x: width - inset - 56, y: 12, w: 44, h: 44 });
+		if (area.credit)
+			rects.push({
+				x: width - inset - 8 - creditWidth,
+				y: height - 8 - creditHeight,
+				w: creditWidth,
+				h: creditHeight
+			}); // KADASTR: credit at lower right.
+		return rects;
+	});
+
+	const anchor = $derived(tiles.find((s) => s.slug === (wrong || selected || correct || asked)));
+	// Choose the less crowded side at rest. During a gesture the caption just follows its tile.
+	function captionAt(at: Camera, preferBelow: boolean) {
+		if (!anchor || !caption) return null;
+		const main = anchor.main,
+			w = captionWidth,
+			h = captionHeight;
+		const x = Math.min(
+			width - 12 - w / 2,
+			Math.max(12 + w / 2, (main.x + main.w / 2) * at.k + at.x)
+		);
+		let upper = browse ? 12 : head + 4,
+			lower = height - (browse ? 12 : Math.max(12, foot));
+		if (browse && back && x - w / 2 < inset + 62) upper = 62;
+		if (browse && isZoomed(at) && x + w / 2 > width - inset - 60) upper = 60;
+		// KADASTR: keep the caption above the source.
+		if (browse && area.credit && x + w / 2 > width - inset - 12 - creditWidth) lower -= creditHeight;
+		const top = main.y * at.k + at.y,
+			bottom = top + main.h * at.k;
+		const above = top - 8 - h / 2,
+			below = bottom + 8 + h / 2;
+		const fits = (y: number) => y - h / 2 >= upper && y + h / 2 <= lower;
+		if (fits(below) && (preferBelow || !fits(above))) return { x, y: below };
+		if (fits(above)) return { x, y: above };
+		const preferred = top - upper > lower - bottom ? above : below;
+		return { x, y: Math.max(upper + h / 2, Math.min(lower - h / 2, preferred)) };
+	}
+	const layout = $derived.by(() => {
+		if (!browse || !still) return { names: [], preferBelow: false };
+		const place = (blocked: Rect[]) => visibleNames(labels, still, home.k, width, height, blocked);
+		const above = captionAt(still, false);
+		if (!above) return { names: place(obstacles), preferBelow: false };
+		const withCaption = (p: Point) =>
+			place([
+				...obstacles,
+				{ x: p.x - captionWidth / 2, y: p.y - captionHeight / 2, w: captionWidth, h: captionHeight }
+			]);
+		const names = withCaption(above);
+		const below = captionAt(still, true);
+		if (below && below.y !== above.y) {
+			const alternative = withCaption(below);
+			if (alternative.length > names.length) return { names: alternative, preferBelow: true };
+		}
+		return { names, preferBelow: false };
+	});
+	const bubble = $derived(captionAt(camera, layout.preferBelow));
 
 	// a tap where several small shapes lie under the finger picks nothing: the map glides in
 	// round that spot first, and the next tap picks
@@ -420,18 +406,19 @@
 	};
 	function gesture(before: Point, after: Point, factor: number) {
 		lastTap = undefined;
-		if (browse && !continent) return;
 		cancelAnimationFrame(frame);
-		const k = Math.min(home.k * 24, Math.max(home.k, camera.k * factor));
+		const k = Math.min(home.k * maxZoom, Math.max(home.k, camera.k * factor));
 		if (k === home.k) {
 			camera = home;
 			return;
 		}
-		camera = {
-			k,
-			x: after.x - ((before.x - camera.x) * k) / camera.k,
-			y: after.y - ((before.y - camera.y) * k) / camera.k
-		};
+		let x = after.x - ((before.x - camera.x) * k) / camera.k,
+			y = after.y - ((before.y - camera.y) * k) / camera.k;
+		if (browse) {
+			x = Math.min(width / 2 - box.x * k, Math.max(width / 2 - (box.x + box.w) * k, x));
+			y = Math.min(height / 2 - box.y * k, Math.max(height / 2 - (box.y + box.h) * k, y));
+		}
+		camera = { k, x, y };
 	}
 	function pointerDown(e: PointerEvent) {
 		if (e.button !== 0) return;
@@ -440,6 +427,7 @@
 			down = p;
 			dragged = false;
 		} else dragged = true;
+		touching = true;
 		pointers.set(e.pointerId, p);
 		svg.setPointerCapture(e.pointerId);
 	}
@@ -480,8 +468,13 @@
 	}
 	// A second tap during the crowd zoom still belongs to the spot that just moved.
 	let zoomStarted = -Infinity;
+	function release(e: PointerEvent) {
+		const held = pointers.delete(e.pointerId);
+		touching = pointers.size > 0;
+		return held;
+	}
 	function pointerUp(e: PointerEvent) {
-		if (!pointers.delete(e.pointerId) || dragged || !interactive) return;
+		if (!release(e) || dragged || !interactive) return;
 		const p = local(e);
 		if (performance.now() - zoomStarted <= 350) return;
 		const hit = document.elementFromPoint(e.clientX, e.clientY);
@@ -515,10 +508,16 @@
 		if (nearest) activate(nearest);
 	}
 	function wheel(e: WheelEvent) {
-		if (browse && !continent) return;
 		e.preventDefault();
 		const p = local(e);
-		gesture(p, p, Math.exp(-Math.sign(e.deltaY) * 0.18));
+		const unit =
+			e.deltaMode === WheelEvent.DOM_DELTA_LINE
+				? 16
+				: e.deltaMode === WheelEvent.DOM_DELTA_PAGE
+					? height
+					: 1;
+		const delta = browse ? (e.deltaY * unit) / 100 : Math.sign(e.deltaY);
+		gesture(p, p, Math.exp(-delta * 0.18));
 	}
 	function keys(e: KeyboardEvent, slug: string) {
 		if (e.key === 'Enter' || e.key === ' ') {
@@ -528,18 +527,19 @@
 	}
 </script>
 
-<div class="map" bind:clientWidth={width} bind:clientHeight={height}>
+<div class="fit-frame" bind:clientWidth={fitWidth}>
+<div class="map" class:browse style:--fit-inset="{inset}px" bind:clientWidth={width} bind:clientHeight={height}>
 	<svg
 		bind:this={svg}
 		class:browse
-		class:continent
 		class:picker={!!fills}
 		role="group"
 		aria-label={area.slug === WORLD ? t('world') : tx(area.name)}
 		onpointerdown={pointerDown}
 		onpointermove={pointerMove}
 		onpointerup={pointerUp}
-		onpointercancel={(e) => pointers.delete(e.pointerId)}
+		onpointercancel={release}
+		onlostpointercapture={release}
 		onwheel={wheel}
 	>
 		<defs
@@ -682,11 +682,15 @@
 				class:correct={tile.slug === correct || tile.slug === right}
 			/>
 		{/each}
-		<g class="names" aria-hidden="true"
-			>{#each names as l (l.slug)}{@const p = screen(l)}<text x={p.x} y={p.y}>{l.name}</text
-				>{/each}</g
-		>
 	</svg>
+	{#if browse}
+		<svg class="names" aria-hidden="true" style:--name-size="{fontSize}px">
+			{#each layout.names as l (l.slug)}
+				{@const p = screen(l)}
+				<text transition:fade={{ duration: prefersReducedMotion.current ? 0 : 150 }} x={p.x} y={p.y}>{l.name}</text>
+			{/each}
+		</svg>
+	{/if}
 	{#if caption && anchor}<span
 			class="cap caption"
 			class:hinted={!!captionHint}
@@ -699,7 +703,7 @@
 				><small>{captionHint}</small>{:else}{caption}{/if}</span
 		>{/if}
 	<!-- KADASTR: a district’s up destination is its parent. -->
-	{#if (inside || upFromRoot) && onnavigate}<button
+	{#if back}<button
 			class="btn back"
 			class:world-link={upFromRoot || continent}
 			aria-label={upFromRoot ? t('asia') : continent ? t('world') : t('zoomOut')}
@@ -711,22 +715,37 @@
 			/>{#if upFromRoot}<small>{t('asia')}</small>{:else if continent}<small>{t('world')}</small
 				>{/if}</button
 		>{/if}
-	{#if (!browse || continent) && zoomed}<button
+	{#if zoomed}<button
 			class="cap zoom"
+			class:browse
 			aria-label={t('zoomOut')}
 			onclick={() => move(home, true)}>−</button
 		>{/if}
 	<!-- KADASTR: the source at the tab map's corner; a quiz shows it under its question. -->
-	{#if area.credit && browse}<div class="credit"><MahallaCredit /></div>{/if}
+	{#if area.credit && browse}<div
+			class="credit"
+			bind:clientWidth={creditWidth}
+			bind:clientHeight={creditHeight}
+		>
+			<MahallaCredit />
+		</div>{/if}
+</div>
+
 </div>
 
 <style>
 	/* KADASTR: the SOATO line at the map's lower right, clear of its edges. */
 	.credit {
 		position: absolute;
-		right: 8px;
+		right: calc(var(--fit-inset) + 8px);
 		bottom: 8px;
 		line-height: 1;
+	}
+	.fit-frame {
+		width: 100%;
+		height: 100%;
+		min-width: 0;
+		min-height: 0;
 	}
 	.map {
 		width: 100%;
@@ -734,6 +753,22 @@
 		position: relative;
 		overflow: hidden;
 		isolation: isolate;
+	}
+	@media (max-width: 960px) {
+		.map.browse {
+			width: var(--atlas-width, 100vw);
+			margin-inline: calc((100% - var(--atlas-width, 100vw)) / 2);
+		}
+		/* the land runs off the screen's own sides; it fades only above and below */
+		.map.browse svg.browse {
+			mask-image: linear-gradient(
+				to bottom,
+				transparent,
+				black 20px,
+				black calc(100% - 20px),
+				transparent
+			);
+		}
 	}
 	svg {
 		display: block;
@@ -743,11 +778,11 @@
 		user-select: none;
 	}
 	svg.browse {
+		mask-image:
+			linear-gradient(to right, transparent, black 20px, black calc(100% - 20px), transparent),
+			linear-gradient(to bottom, transparent, black 20px, black calc(100% - 20px), transparent);
+		mask-composite: intersect;
 		filter: drop-shadow(0 0 12px var(--map-glow)) drop-shadow(0 3px 0 var(--map-shadow));
-		touch-action: pan-y;
-	}
-	svg.browse.continent {
-		touch-action: none;
 	}
 	path,
 	circle {
@@ -837,12 +872,14 @@
 		}
 	}
 	.names {
+		position: absolute;
+		inset: 0;
 		pointer-events: none;
 	}
 	text {
 		text-anchor: middle;
 		dominant-baseline: central;
-		font: 700 12px var(--f-text);
+		font: 700 var(--name-size) var(--f-text);
 		fill: var(--ring-deep);
 		stroke: var(--tile-a);
 		stroke-width: 3;
@@ -860,7 +897,7 @@
 	}
 	.back {
 		top: 6px;
-		left: 6px;
+		left: calc(var(--fit-inset) + 6px);
 		width: 52px;
 		height: 52px;
 		padding: 6px;
@@ -886,10 +923,14 @@
 	}
 	.zoom {
 		bottom: max(12px, env(safe-area-inset-bottom));
-		right: 12px;
+		right: calc(var(--fit-inset) + 12px);
 		width: 44px;
 		height: 44px;
 		font-size: 24px;
+	}
+	.zoom.browse {
+		top: 12px;
+		bottom: auto;
 	}
 	.caption {
 		padding: 5px 11px;

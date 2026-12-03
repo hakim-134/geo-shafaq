@@ -2,7 +2,7 @@
 	import '../app.css';
 	import { snapshot } from '$app/navigation';
 	import { page } from '$app/state';
-	import { setContext } from 'svelte';
+	import { onMount, setContext } from 'svelte';
 	import TabBar from '#lib/components/TabBar.svelte';
 	import { activeTab, roomLobbyContext, type SetRoomLobby } from '#lib/tabs.js';
 	import type { LayoutProps } from './$types';
@@ -34,6 +34,17 @@
 		reset: () => scrollArea()?.scrollTo(0, 0)
 	});
 
+	onMount(() => {
+		// Safari page zoom. Element handlers (including Yandex) receive the gesture first.
+		const preventPageZoom = (event: Event) => event.preventDefault();
+		document.addEventListener('gesturestart', preventPageZoom, { passive: false });
+		document.addEventListener('gesturechange', preventPageZoom, { passive: false });
+		return () => {
+			document.removeEventListener('gesturestart', preventPageZoom);
+			document.removeEventListener('gesturechange', preventPageZoom);
+		};
+	});
+
 	watchErrors();
 	// opened inside Telegram (the bot's Mini App button): signs in by itself
 	signInFromTelegramApp();
@@ -63,11 +74,6 @@
 	}
 	.with-tabs > .content {
 		grid-area: page;
-	}
-	@media (max-width: 960px) {
-		.content:has(:global(.picker-layout)) {
-			scrollbar-width: none;
-		}
 	}
 	@media (min-width: 961px) {
 		.with-tabs {

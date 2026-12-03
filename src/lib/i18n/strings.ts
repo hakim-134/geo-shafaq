@@ -284,7 +284,6 @@ const uz = {
 	dirW: 'G‘',
 	finishGame: 'O‘yinni tugatish',
 	// places (Phase 4)
-	placesTitle: 'Qayerda o‘ynaymiz?',
 	// the map picker (P1111 1.3)
 	pickThis: 'Tanlash',
 	pickedOne: '✓ Tanlangan',
@@ -720,7 +719,6 @@ const en: Dict = {
 	dirS: 'S',
 	dirW: 'W',
 	finishGame: 'Finish the game',
-	placesTitle: 'Where shall we play?',
 	pickThis: 'Pick',
 	pickedOne: '✓ Picked',
 	pickLimit: 'You can pick up to 8 places',
@@ -1149,7 +1147,6 @@ const ru: Dict = {
 	dirS: 'Ю',
 	dirW: 'З',
 	finishGame: 'Закончить игру',
-	placesTitle: 'Где играем?',
 	pickThis: 'Выбрать',
 	pickedOne: '✓ Выбрано',
 	pickLimit: 'Можно выбрать до 8 мест',

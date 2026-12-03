@@ -14,10 +14,14 @@ export const REGION = 'toshkent-viloyati';
 type Detail = Schemas['PlaceDetail'];
 const details = new Map<string, Promise<Detail>>();
 
+function fetchDetail(slug: string) {
+	return call(api().GET('/v1/places/{slug}', { params: { path: { slug } } }));
+}
+
 export function placeDetail(slug: string): Promise<Detail> {
 	let got = details.get(slug);
 	if (!got) {
-		got = call(api().GET('/v1/places/{slug}', { params: { path: { slug } } }));
+		got = fetchDetail(slug);
 		got.catch(() => details.delete(slug)); // a failed answer is asked again next time
 		details.set(slug, got);
 	}
@@ -26,12 +30,12 @@ export function placeDetail(slug: string): Promise<Detail> {
 
 // The city face already draws the city and its surrounding districts in one coordinate system.
 // Only browse mode uses this extra tile. District quizzes use their own administrative children.
-export async function loadPlaceArea(slug: string, browse = false) {
+export async function loadPlaceArea(slug: string, browse = false, { freshProgress = false } = {}) {
 	const region = browse && slug === REGION;
 	const [country, drawing, detail, cityFace] = await Promise.all([
 		placeDrawing(COUNTRY),
 		region ? placeFace(CITY) : placeDrawing(slug),
-		placeDetail(slug),
+		freshProgress ? fetchDetail(slug) : placeDetail(slug),
 		slug === CITY ? placeFace(CITY) : undefined
 	]);
 	const names = Object.fromEntries(detail.children.map((c) => [c.slug, c.name]));

@@ -340,36 +340,36 @@
 	{/if}
 </div>
 
-<header class="picker-place" class:shared>
-	{#if picks.length > 1}
-		<ul class="picks">
-			{#each picks as p (p.map)}
-				<li class="pk" style:--pc={pickColor(p)}>
-					<button
-						class="pk-go"
-						disabled={readonly}
-						aria-label={tx(p.name)}
-						onclick={() => flyTo(p.place)}
-					>
-						<PickFace pick={p} name="short" />
-					</button>
-					{#if !readonly}<button
-							class="pk-x"
-							aria-label={t('removePick', { name: tx(p.name) })}
-							disabled={locked}
-							onclick={() => remove(p.map)}
+{#if picks.length}
+	<header class="picker-place" class:shared>
+		{#if picks.length > 1}
+			<ul class="picks">
+				{#each picks as p (p.map)}
+					<li class="pk" style:--pc={pickColor(p)}>
+						<button
+							class="pk-go"
+							disabled={readonly}
+							aria-label={tx(p.name)}
+							onclick={() => flyTo(p.place)}
 						>
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
-						</button>{/if}
-				</li>
-			{/each}
-		</ul>
-	{:else}
-		{@const one = picks[0]}
-		{@const tag = pickTag(one)}
-		{@const name = shortName(tx(one?.name))}
-		{#key one?.map}
-			{#if one}
+							<PickFace pick={p} name="short" />
+						</button>
+						{#if !readonly}<button
+								class="pk-x"
+								aria-label={t('removePick', { name: tx(p.name) })}
+								disabled={locked}
+								onclick={() => remove(p.map)}
+							>
+								<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
+							</button>{/if}
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			{@const one = picks[0]}
+			{@const tag = pickTag(one)}
+			{@const name = shortName(tx(one.name))}
+			{#key one.map}
 				<!-- the map's face, the one it wears on every screen (P1111 §5), in its pick
 						     colour: Tashkent's streets are Tashkent in its region -->
 				<button
@@ -388,19 +388,16 @@
 						<h1 class="title d float pop" use:fitName={name}>{name}</h1>
 					</div>
 				</div>
-			{:else}
-				<!-- the same height while it loads: nothing jumps -->
-				<span class="pic" aria-hidden="true"></span>
-			{/if}
-		{/key}
-	{/if}
-	{#if !readonly && picks.length}
-		<button class="more chip" aria-label={t('addMaps')} disabled={locked} onclick={openReady}>
-			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-			<span class="more-l">{t('addMaps')}</span>
-		</button>
-	{/if}
-</header>
+			{/key}
+		{/if}
+		{#if !readonly}
+			<button class="more chip" aria-label={t('addMaps')} disabled={locked} onclick={openReady}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+				<span class="more-l">{t('addMaps')}</span>
+			</button>
+		{/if}
+	</header>
+{/if}
 
 <!-- the ready maps, each with its face: a tap adds it to the list -->
 <Sheet open={readyOpen} onclose={() => (readyOpen = false)} title={t('addMaps')}>
@@ -523,6 +520,9 @@
 		white-space: nowrap;
 	}
 	@media (max-width: 960px) {
+		.picker-map {
+			margin-inline: -10px;
+		}
 		.picks {
 			padding: 8px 8px 4px 0;
 			overflow-x: auto;
@@ -718,21 +718,31 @@
 
 	@media (max-height: 700px) and (max-width: 960px) {
 		.picker-place {
-			height: 76px;
+			height: 62px;
 			margin-top: 2px;
 		}
+		.pk-go :global(.pick-face) {
+			height: 32px;
+		}
 		.pic {
-			width: 74px;
-			height: 64px;
+			width: 60px;
+			height: 52px;
 		}
 		.title {
-			font-size: 30px;
+			font-size: 26px;
+		}
+	}
+	@media (max-height: 559px) {
+		.picker-map {
+			grid-template-rows: minmax(200px, 1fr) auto;
+			min-height: min-content;
 		}
 	}
 	@media (min-width: 961px) {
 		.picker-place {
 			height: auto;
-			min-height: 128px;
+			min-height: 0;
+			grid-template-rows: minmax(0, 1fr) auto;
 			margin-top: 14px;
 			display: grid;
 			grid-template-columns: auto minmax(0, 1fr);
@@ -746,10 +756,12 @@
 		/* several places: a column of rows, picture, name, × */
 		.picks {
 			grid-column: 1 / -1;
+			align-self: stretch;
 			flex-direction: column;
 			align-items: stretch;
 			gap: 2px;
-			max-height: min(400px, 46vh);
+			max-height: min(400px, 46dvh);
+			min-height: 0;
 			overflow-y: auto;
 			margin: 0 -8px;
 			padding: 2px 0;
