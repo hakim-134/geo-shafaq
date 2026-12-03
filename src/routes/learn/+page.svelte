@@ -27,24 +27,17 @@
 		timer: ReturnType<typeof setTimeout>;
 	onDestroy(() => clearTimeout(timer));
 	const at = $derived(page.url.searchParams.get('at'));
-	// KADASTR: cards describe both the districts that open and the sets inside them.
+	// KADASTR: a district's mahalla card and, where it has one, its mavze card.
 	let mahallaChoice = $state(load('learn_mahalla_quiz', ''));
 	const mahallaCards = $derived(catalog.filter((c) => c.topic === 'mahallas'));
 	const enter = $derived(mahallaCards.map((c) => c.area));
 	const sets = $derived([
-		...mahallaCards
-			.filter((c) => c.area === at)
-			.sort((a, b) => Number(!!a.name) - Number(!!b.name)),
+		...mahallaCards.filter((c) => c.area === at),
 		...catalog.filter((c) => c.area === at && c.topic === 'mavzes')
 	]);
-	// KADASTR: districts with mavzes switch by topic. Qibray switches by place.
-	const hasMavzes = $derived(sets.some((c) => c.topic === 'mavzes'));
 	// KADASTR: Russian names a district in full where its short name is an adjective.
-	const setName = (
-		c: Schemas['QuizCard'],
-		a: Area,
-		key: 'mahallaSet' | 'quizMahallas' | 'quizMavzes'
-	) => t(key, { place: tx(c.name) || shortName(tx(a.name)), full: tx(c.name) || tx(a.name) });
+	const setName = (a: Area, key: 'quizMahallas' | 'quizMavzes') =>
+		t(key, { place: shortName(tx(a.name)), full: tx(a.name) });
 	const card = $derived(
 		sets.find((c) => c.id === mahallaChoice) ??
 			sets[0] ??
@@ -172,20 +165,13 @@
 										onclick={() => {
 											mahallaChoice = c.id;
 											save('learn_mahalla_quiz', c.id);
-										}}
-										>{hasMavzes
-											? t(c.topic === 'mavzes' ? 'mavzes' : 'mahallas')
-											: setName(c, area, 'mahallaSet')}</button
+										}}>{t(c.topic === 'mavzes' ? 'mavzes' : 'mahallas')}</button
 									>
 								{/each}
 							</div>
 						{/if}
 						<h1 class="d">
-							{setName(
-								quiz.card,
-								area,
-								quiz.card.topic === 'mavzes' ? 'quizMavzes' : 'quizMahallas'
-							)}
+							{setName(area, quiz.card.topic === 'mavzes' ? 'quizMavzes' : 'quizMahallas')}
 						</h1>
 					{:else}<h1 class="d">{t('quizDistricts', { place: tx(area.name) })}</h1>{/if}
 					<p>

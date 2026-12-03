@@ -35,7 +35,10 @@ const { values: args } = parseArgs({
 		url: { type: 'string', default: 'http://localhost:8130' },
 		out: { type: 'string', default: 'scripts/playtest/out' },
 		views: { type: 'string', default: 'phone-light,phone-dark,laptop,laptop-dark' },
-		only: { type: 'string', default: 'solo,room,places,challenge,missed,shop,learn,mahallas,mavzes' },
+		only: {
+			type: 'string',
+			default: 'solo,room,places,challenge,missed,shop,learn,mahallas,mavzes'
+		},
 		chrome: { type: 'string', default: process.env.CHROME ?? '/usr/bin/google-chrome' }
 	}
 });
@@ -1666,7 +1669,7 @@ async function learn(browser: Browser, view: View, dir: string) {
 	await ru.page.browserContext().close();
 }
 
-// KADASTR: the mahalla borders (P1111 3.3, decision 0023): Yunusobod, Qibray and Salar, the credit.
+// KADASTR: the mahalla borders (P1111 3.3, decision 0023): Yunusobod, Qibray, the credit.
 async function mahallas(browser: Browser, view: View, dir: string) {
 	const p = new Player(view, 'mahallas', dir);
 	await p.open(browser);
@@ -1730,9 +1733,12 @@ async function mahallas(browser: Browser, view: View, dir: string) {
 	await sleep(600);
 	await shot('city');
 	await tile('yangi-toshkent-tumani');
-	await p.page.waitForFunction(() => /tez orada/i.test(document.querySelector('.caption')?.textContent ?? ''), {
-		timeout: 5000
-	});
+	await p.page.waitForFunction(
+		() => /tez orada/i.test(document.querySelector('.caption')?.textContent ?? ''),
+		{
+			timeout: 5000
+		}
+	);
 	await sleep(300);
 	await shot('yangi-toshkent-soon');
 	await tile('yunusobod-tumani');
@@ -1786,23 +1792,16 @@ async function mahallas(browser: Browser, view: View, dir: string) {
 	await sleep(800);
 	await creditSeen('inside Qibray');
 	await shot('qibray');
-	await button(/^salar$/i);
-	await p.find('a[href*="mahallas-salar?"]');
+	await button(/^mavzelar$/i);
+	await p.find('a[href*="mavzes-qibray-tumani?"]');
 	await sleep(500);
-	await shot('qibray-salar');
-
-	await p.go('/learn/mahallas-salar?mode=learn&kind=find&size=9');
-	await p.find('[data-question="1"]');
-	await sleep(900);
-	await shot('salar-question');
-	await findAll(9, false);
-	await p.find('[data-result]');
-	await sleep(700);
-	await shot('salar-end');
-	await p.go('/learn?at=qibray-tumani');
-	await p.find('a[href*="mahallas-"]');
-	await sleep(900);
-	await shot('salar-known');
+	await tile('mavze-salar');
+	await sleep(500);
+	const bubble = await p.page.$eval('.caption', (el) => el.textContent ?? '').catch(() => '');
+	if (!/Salar/.test(bubble) || !/mahallalari/.test(bubble)) {
+		throw new Error(`the Salar mavze bubble lacks Salar and mahallalari: "${bubble}"`);
+	}
+	await shot('qibray-mavzes');
 	await p.tap(await p.find('.atlas .back'));
 	await p.find('a[href*="uz-toshkent-viloyati?"]');
 	await p.page.browserContext().close();
@@ -1830,14 +1829,18 @@ async function mavzes(browser: Browser, view: View, dir: string) {
 	};
 	const tile = (slug: string) => tapTile(p, slug);
 	const caption = () => p.page.$eval('.caption', (el) => el.textContent ?? '').catch(() => '');
-	const pill = () => p.page.$eval('.pill[data-item]', (el) => el.querySelector('small')?.textContent?.trim() ?? '');
+	const pill = () =>
+		p.page.$eval('.pill[data-item]', (el) => el.querySelector('small')?.textContent?.trim() ?? '');
 	const asked = async () =>
 		(await p.find('.pill[data-item]')).evaluate((el) => el.getAttribute('data-item')!);
-	const api = async (path: string) => (await fetch(args.url.replace(':8130', ':8131') + path)).json();
+	const api = async (path: string) =>
+		(await fetch(args.url.replace(':8130', ':8131') + path)).json();
 	const mahallaMap = await api('/v1/places/chilonzor-tumani/mahallas');
 	const hints: Record<string, string> = {};
 	for (const sh of mahallaMap.shapes) if (sh.hint) hints[sh.slug] = sh.hint.uz;
-	const qatortol = mahallaMap.shapes.find((sh: { name: { uz: string } }) => sh.name.uz === 'Qatortol mahallasi').slug;
+	const qatortol = mahallaMap.shapes.find(
+		(sh: { name: { uz: string } }) => sh.name.uz === 'Qatortol mahallasi'
+	).slug;
 	async function bubble(slug: string, must: RegExp[], name: string) {
 		for (let i = 0; i < 5; i++) {
 			await tile(slug);
@@ -1879,7 +1882,8 @@ async function mavzes(browser: Browser, view: View, dir: string) {
 		await sleep(300);
 		const id = await asked();
 		const small = await pill();
-		if (hints[id] && small !== hints[id]) fail(`learning ${id}: hint "${small}", not "${hints[id]}"`);
+		if (hints[id] && small !== hints[id])
+			fail(`learning ${id}: hint "${small}", not "${hints[id]}"`);
 		if (!hints[id] && small) fail(`learning ${id}: a hint "${small}" where it has no mavze`);
 		if (hints[id] && ++hinted === 1) await shot('learn-hint');
 		await answer(id);
@@ -1903,7 +1907,8 @@ async function mavzes(browser: Browser, view: View, dir: string) {
 	}
 	await p.find('[data-result]');
 	await sleep(700);
-	if (!(await p.page.$('[data-result] .mini svg path'))) fail('no small map on the mavze end screen');
+	if (!(await p.page.$('[data-result] .mini svg path')))
+		fail('no small map on the mavze end screen');
 	await shot('mavze-end');
 	await p.go('/learn/mavzes-chilonzor-tumani?mode=learn&kind=name&size=5');
 	await p.find('[data-question="1"]');
@@ -1925,7 +1930,18 @@ async function mavzes(browser: Browser, view: View, dir: string) {
 }
 
 // KADASTR: the mahallas and mavzes journeys draw the cadastre's borders.
-const JOURNEYS = { solo, room, places, challenge, missed, shop, s6, learn, mahallas, mavzes } as const;
+const JOURNEYS = {
+	solo,
+	room,
+	places,
+	challenge,
+	missed,
+	shop,
+	s6,
+	learn,
+	mahallas,
+	mavzes
+} as const;
 
 // Every journey makes new guests, and the API allows 30 an hour per address: a full run makes
 // more. On this laptop the limit is cleared first (Redis database 1, local.md §3).

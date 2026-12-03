@@ -26,19 +26,13 @@ const shape = (slug: string) => ({
 });
 const ground = [shape('qibray-tumani'), shape(CITY)];
 
-function districtQuiz(
-	area: string,
-	topic: 'mahallas' | 'mavzes',
-	ids: string[],
-	set?: string
-): Schemas['Quiz'] {
+function districtQuiz(area: string, topic: 'mahallas' | 'mavzes', ids: string[]): Schemas['Quiz'] {
 	const name = (uz: string) => ({ uz, ru: uz, en: uz });
 	return {
 		card: {
-			id: topic + '-' + (set?.toLowerCase() ?? area),
+			id: topic + '-' + area,
 			area,
 			topic,
-			name: set ? name(set) : undefined,
 			steps: 1,
 			count: ids.length,
 			known: 0,
@@ -102,11 +96,6 @@ it('uses the browse parent, keeps its entire ground, and shares the drawing acro
 		surround: ground
 	});
 	expect(quiz).toEqual(browse);
-	for (const set of [undefined, 'Salar']) {
-		expect(
-			cadastreParts(browse, districtQuiz(district, 'mahallas', ['mahalla-1'], set))?.focusTiles
-		).toBe(true);
-	}
 	expect(get.mock.calls.filter(([path]) => path.endsWith('/mahallas'))).toHaveLength(1);
 });
 
@@ -161,15 +150,13 @@ it('loads mahallas and mavzes in the same frame and caches each drawing for the 
 	for (const area of [mavzes, quiz]) {
 		expect(cadastreParts(area, card)).toMatchObject({
 			tiles: [{ slug: 'mavze-chilonzor-9' }],
-			ground: [{ slug: 'mahalla-2' }],
-			focusTiles: false
+			ground: [{ slug: 'mahalla-2' }]
 		});
 	}
 	expect(
 		cadastreParts(mahallas, districtQuiz(district, 'mahallas', ['mahalla-1', 'mahalla-2']))
 	).toMatchObject({
-		ground: [],
-		focusTiles: false
+		ground: []
 	});
 	expect(get.mock.calls.filter(([path]) => path.endsWith('/mavzes'))).toHaveLength(1);
 });

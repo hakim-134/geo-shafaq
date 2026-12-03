@@ -106,16 +106,13 @@ export async function loadArea(slug: string, browse = false, topic?: CadastreTop
 }
 export type Area = Awaited<ReturnType<typeof loadArea>>;
 
-// KADASTR: city district cards share one frame. Qibray rests on its settlements, Salar on its nine.
+// KADASTR: city district cards share one frame; every card rests on the whole district.
 export function cadastreParts(area: Area, quiz: Schemas['Quiz']) {
 	if (!area.credit) return undefined;
 	const ids = new Set(quiz.items.map((item) => item.id));
 	return {
 		tiles: area.drawing.shapes.filter((shape) => ids.has(shape.slug)),
-		ground: area.drawing.shapes.filter((shape) => !ids.has(shape.slug)),
-		focusTiles:
-			quiz.card.topic === 'mahallas' &&
-			(!!quiz.card.name || quiz.card.id === 'mahallas-qibray-tumani')
+		ground: area.drawing.shapes.filter((shape) => !ids.has(shape.slug))
 	};
 }
 

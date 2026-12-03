@@ -1234,17 +1234,15 @@ export interface components {
             quizzes: components["schemas"]["QuizCard"][];
         };
         QuizCard: {
-            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mahallas-salar`, `mavzes-<district slug>`. */
+            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mavzes-<district slug>`. */
             id: string;
             /**
-             * @description What it asks, for the game to name it (with `area`'s name, or `name`). `mahallas` (KADASTR, decision 0023): a district's mahallas, drawn by `/v1/places/{area}/mahallas`. `mavzes` (KADASTR, decision 0031): a district's mavzes, drawn by `/v1/places/{area}/mavzes`; a district has one only when it has 3 or more.
+             * @description What it asks, for the game to name it (with `area`'s name). `mahallas` (KADASTR, decision 0023): a district's mahallas, drawn by `/v1/places/{area}/mahallas`. `mavzes` (KADASTR, decision 0031): a district's mavzes, drawn by `/v1/places/{area}/mavzes`; a district has one only when it has 3 or more. A mavze is any name people use between tuman and mahalla (decision 0031): a kvartal or mavze, a massiv, a daha, an old part of the city, or in Qibray a shaharcha or village.
              * @enum {string}
              */
             topic: "regions" | "districts" | "all-districts" | "mahallas" | "mavzes";
             /** @description The place whose map it plays on (`uzbekistan` for regions and all-districts, the part for districts, the district for mahallas); also the quiz's face. */
             area: string;
-            /** @description The quiz's own name, when it asks only some of its area's places: "Salar", whose 9 mahallas play on Qibray's map (the owner's home, P1111 3.3). */
-            name?: components["schemas"]["Text"];
             /**
              * @description 2 for all-districts (the part first, then the district inside it).
              * @enum {integer}

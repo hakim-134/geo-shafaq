@@ -95,7 +95,6 @@
 			};
 		})
 	);
-	// KADASTR: rest on all the card's mahallas, even when a level asks only a few.
 	function union(rects: Rect[]): Rect {
 		const x = Math.min(...rects.map((r) => r.x)),
 			y = Math.min(...rects.map((r) => r.y));
@@ -106,16 +105,15 @@
 			h: Math.max(...rects.map((r) => r.y + r.h)) - y
 		};
 	}
-	const rest = $derived(parts?.focusTiles && tiles.length ? union(tiles.map((t) => t.main)) : box);
 	const home = $derived.by(() => {
 		const top = browse ? 12 : head,
 			bottom = browse ? 12 + (area.credit ? 18 : 0) : foot; // KADASTR: the source on Learn.
 		const h = Math.max(32, height - top - bottom);
-		const k = Math.min(Math.max(32, width - 28) / rest.w, h / rest.h);
+		const k = Math.min(Math.max(32, width - 28) / box.w, h / box.h);
 		return {
 			k,
-			x: width / 2 - (rest.x + rest.w / 2) * k,
-			y: top + h / 2 - (rest.y + rest.h / 2) * k
+			x: width / 2 - (box.x + box.w / 2) * k,
+			y: top + h / 2 - (box.y + box.h / 2) * k
 		};
 	});
 	function move(to: Camera, animate: boolean) {
@@ -511,7 +509,7 @@
 				</g>
 				<!-- KADASTR: the district's mahallas outside the card's set: ground, never a tile. -->
 				{#if parts?.ground.length}<g
-						class:district-ground={!parts.focusTiles}
+						class="district-ground"
 						transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
 					>
 						{#each parts.ground as s (s.slug)}<path d={s.d} />{/each}

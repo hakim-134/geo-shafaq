@@ -10,7 +10,6 @@ const uz = {
 	mahallas: 'Mahallalar', // KADASTR: district quiz switch.
 	mavzes: 'Mavzelar', // KADASTR: district quiz switch.
 	quizMahallas: '{place} mahallalari', // KADASTR: district quiz title.
-	mahallaSet: '{place}', // KADASTR: the switch between a district and a set inside it.
 	mahallaCredit: 'Mahalla chegaralari: SOATO ochiq to‘plami (CC BY 4.0)', // KADASTR: map attribution.
 	mahallasSoon: '{place} · mahallalari tez orada', // KADASTR: district awaiting borders.
 	quizKnown: '{n} / {m} bilasiz',
@@ -438,7 +437,6 @@ const en: Dict = {
 	mahallas: 'Mahallas', // KADASTR: district quiz switch.
 	mavzes: 'Mavzes', // KADASTR: district quiz switch.
 	quizMahallas: 'Mahallas of {place}', // KADASTR: district quiz title.
-	mahallaSet: '{place}', // KADASTR: the switch between a district and a set inside it.
 	mahallaCredit: 'Mahalla borders: the open SOATO set (CC BY 4.0)', // KADASTR: map attribution.
 	mahallasSoon: '{place} · mahallas coming soon', // KADASTR: district awaiting borders.
 	quizKnown: 'You know {n} of {m}',
@@ -848,7 +846,6 @@ const ru: Dict = {
 	mahallas: 'Махалли', // KADASTR: district quiz switch.
 	mavzes: 'Кварталы', // KADASTR: district quiz switch.
 	quizMahallas: 'Махалли: {full}', // KADASTR: district quiz title; the full name, as "Районы: …" (an adjective alone reads oddly).
-	mahallaSet: '{full}', // KADASTR: the switch; the full name, as in the title ("Кибрайский район").
 	mahallaCredit: 'Границы махаллей: открытый набор SOATO (CC BY 4.0)', // KADASTR: map attribution.
 	mahallasSoon: '{place} · махалли скоро', // KADASTR: district awaiting borders.
 	quizKnown: 'Знаете {n} из {m}',
