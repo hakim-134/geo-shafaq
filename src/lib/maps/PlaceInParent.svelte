@@ -125,6 +125,9 @@
 	// wears its pick colour (var(--pick-2)).
 	// label: the place's name for screen readers; without it the picture is decoration (it
 	// stands beside the name).
+	// routes: bus lines over the parent's parts (in its drawing's units), `on` ones gold on a dark
+	// edge, the rest quiet; the picture grows to hold them where they leave it. A bus's face is
+	// Tashkent's districts, plain, with its one line on.
 	let {
 		place,
 		parent,
@@ -137,7 +140,8 @@
 		trim = true,
 		on = 'ground',
 		color,
-		label
+		label,
+		routes = []
 	}: {
 		place?: string;
 		parent?: string;
@@ -151,6 +155,7 @@
 		on?: 'ground' | 'panel';
 		color?: string;
 		label?: string;
+		routes?: { d: string; on?: boolean }[];
 	} = $props();
 	const deep = $derived(color && `color-mix(in srgb, ${color} 62%, #000)`);
 
@@ -225,7 +230,7 @@
 				w: drawing.width,
 				h: drawing.height
 			};
-		const pts = drawing.shapes.flatMap((s) => points(s.d));
+		const pts = [...drawing.shapes, ...routes].flatMap((s) => points(s.d));
 		const [x0, y0, x1, y1] = boxOf(pts);
 		const pad = Math.max(x1 - x0, y1 - y0) * 0.03;
 		if (!round)
@@ -251,7 +256,8 @@
 		seam: clamp(0.5, px / 110, 1),
 		out: clamp(1, px / 70, 1.75),
 		edge: clamp(0.75, px / 75, 1.6),
-		ring: clamp(1.5, px / 45, 2.6)
+		ring: clamp(1.5, px / 45, 2.6),
+		route: clamp(1.5, px / 55, 3)
 	});
 
 	// a lit place under 5 px on screen (or 6% of the picture): a ring round it, centred on the
@@ -310,6 +316,7 @@
 	style:--w-out="{lines.out * 2}px"
 	style:--w-edge="{lines.edge}px"
 	style:--w-ring="{lines.ring}px"
+	style:--w-route="{lines.route}px"
 	style:--pip-on={color}
 	style:--pip-edge={deep}
 	style:--pip-ring={deep}
@@ -360,6 +367,9 @@
 			{#each dots as d, i (i)}
 				<circle class="dot" cx={d.x} cy={d.y} r={dotR} />
 			{/each}
+			{#each routes.filter((r) => !r.on) as r, i (i)}<path d={r.d} class="route" />{/each}
+			{#each routes.filter((r) => r.on) as r, i (i)}<path d={r.d} class="route-edge" />{/each}
+			{#each routes.filter((r) => r.on) as r, i (i)}<path d={r.d} class="route-on" />{/each}
 		</svg>
 	{/if}
 </span>
@@ -426,6 +436,25 @@
 		stroke: var(--_seam);
 		stroke-width: var(--w-seam);
 		vector-effect: non-scaling-stroke;
+	}
+	.route,
+	.route-edge,
+	.route-on {
+		fill: none;
+		stroke-linecap: round;
+	}
+	.route {
+		stroke: var(--ring-deep);
+		stroke-opacity: 0.3;
+		stroke-width: calc(var(--w-route) / 2);
+	}
+	.route-edge {
+		stroke: var(--ring-deep);
+		stroke-width: calc(var(--w-route) + 2px);
+	}
+	.route-on {
+		stroke: var(--gold);
+		stroke-width: var(--w-route);
 	}
 	.dot {
 		fill: var(--pip-dot, var(--gold));

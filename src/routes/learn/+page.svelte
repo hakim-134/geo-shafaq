@@ -13,6 +13,7 @@
 	import { shades, bestScore } from '#lib/learn/progress.js';
 	import { shortName } from '#lib/maps/progress.js'; // KADASTR: compact quiz titles.
 	import { CITY, WORLD, quizParts, cadastreTopic, loadArea, type Area } from '#lib/maps/area.js';
+	import { busMap, type BusMap } from '#lib/maps/buses.js';
 
 	let topic = $state(load('learn_topic', 'regions') === 'districts' ? 'districts' : 'regions');
 	const topics = ['countries', 'flags', 'capitals'] as const;
@@ -20,9 +21,13 @@
 	const savedTopic = load('learn_world_topic', 'countries');
 	let worldTopic = $state<WorldTopic>(topics.find((topic) => topic === savedTopic) ?? 'countries');
 	let kind = $state(load('learn_kind', 'find') === 'name' ? 'name' : 'find');
+	// Tashkent city's card: its districts, or its buses drawn over them
+	const cityTopics = ['districts', 'buses'] as const;
+	let cityTopic = $state(load('learn_city_topic', 'districts') === 'buses' ? 'buses' : 'districts');
 	let catalog = $state.raw<Schemas['QuizCard'][]>([]);
 	let area = $state.raw<Area>(),
-		quiz = $state.raw<Schemas['Quiz']>();
+		quiz = $state.raw<Schemas['Quiz']>(),
+		buses = $state.raw<BusMap>();
 	let size = $state(0),
 		retry = $state(0),
 		failed = $state(false),
@@ -42,10 +47,12 @@
 	// KADASTR: Russian names a district in full where its short name is an adjective.
 	const setName = (a: Area, key: 'quizMahallas' | 'quizMavzes') =>
 		t(key, { place: shortName(tx(a.name)), full: tx(a.name) });
+	const busCard = $derived(catalog.find((c) => c.area === at && c.topic === 'buses'));
 	const card = $derived(
 		catalog.find((c) => c.area === at && c.topic === worldTopic) ??
 			sets.find((c) => c.id === mahallaChoice) ??
 			sets[0] ??
+			(cityTopic === 'buses' ? busCard : undefined) ??
 			catalog.find((c) => c.area === at && c.topic === 'districts') ??
 			catalog.find((c) => c.id === 'uz-' + topic)
 	);
@@ -79,11 +86,16 @@
 		failed = false;
 		peek = '';
 		// KADASTR: each district card loads its own drawing.
-		Promise.all([loadArea(c.area, true, cadastreTopic(c.topic)), getQuiz(c.id)]).then(
-			([a, q]) => {
+		Promise.all([
+			loadArea(c.area, true, cadastreTopic(c.topic)),
+			getQuiz(c.id),
+			c.topic === 'buses' ? busMap(c.area) : undefined
+		]).then(
+			([a, q, b]) => {
 				if (live) {
 					area = a;
 					quiz = q;
+					buses = b;
 					size = q.card.levels[q.card.level];
 				}
 			},
@@ -127,7 +139,9 @@
 			? t('mahallasSoon', { place: tx(area.names[peek]) })
 			: tx(area?.names[peek])
 	);
-	const url = (mode: string) => `/learn/${quiz?.card.id}?mode=${mode}&kind=${kind}&size=${size}`;
+	const bus = $derived(quiz?.card.topic === 'buses');
+	const url = (mode: string) =>
+		`/learn/${quiz?.card.id}?mode=${mode}&kind=${bus ? 'name' : kind}&size=${size}`;
 </script>
 
 <svelte:head><title>{t('tabLearn')} · GeoShafaq</title></svelte:head>
@@ -145,6 +159,8 @@
 					onpick={quiz ? tap : undefined}
 					onnavigate={quiz ? explore : undefined}
 					colors={quiz ? shades(quiz.items, quiz.card.steps === 2) : {}}
+					routes={bus ? buses?.routes : undefined}
+					goldRoutes={bus ? quiz?.items.filter((i) => i.known).map((i) => i.id) : undefined}
 					selected={peek}
 					{caption}
 					{captionHint}
@@ -205,7 +221,20 @@
 						<h1 class="d">
 							{setName(area, quiz.card.topic === 'mavzes' ? 'quizMavzes' : 'quizMahallas')}
 						</h1>
-					{:else}<h1 class="d">{t('quizDistricts', { place: tx(area.name) })}</h1>{/if}
+					{:else}
+						{#if area.slug === CITY && busCard}<div class="segmented">
+								{#each cityTopics as v}<button
+										aria-pressed={quiz.card.topic === v}
+										onclick={() => {
+											cityTopic = v;
+											save('learn_city_topic', v);
+										}}>{t(v)}</button
+									>{/each}
+							</div>{/if}
+						<h1 class="d">
+							{bus ? t('busesTitle') : t('quizDistricts', { place: tx(area.name) })}
+						</h1>
+					{/if}
 					<p>
 						{t('quizKnown', {
 							n: quiz.card.known,
@@ -235,7 +264,9 @@
 							onclick={() => (size = quiz!.card.levels[step + 1])}>›</button
 						>
 					</div>
-					<div class="segmented">
+					<!-- a bus is asked one way only (the line is drawn, the player picks its number): the
+					     row stays as room, so Tashkent's switch and map keep their place -->
+					<div class="segmented" class:room={bus} inert={bus} aria-hidden={bus || undefined}>
 						{#each ['find', 'name'] as v}<button
 								aria-pressed={kind === v}
 								onclick={() => {
@@ -342,6 +373,9 @@
 	}
 	.actions > a {
 		flex: 1;
+	}
+	.room {
+		visibility: hidden;
 	}
 	.actions > div {
 		display: grid;

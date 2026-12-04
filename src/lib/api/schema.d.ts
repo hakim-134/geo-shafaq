@@ -618,6 +618,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/places/{slug}/buses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tashkent's buses drawn on the city's map (P1111 3.5).
+         * @description The owner's approved list of 23 popular routes (research/P1111-buses.md), each drawn
+         *     as one line in the same frame as `/v1/places/toshkent/map` (Web Mercator, the longer
+         *     side 1000, y down), so the game lays the lines exactly over the city's districts. A
+         *     route that leaves the city runs past the frame (115 to Salar, 24 to Do‘rmon). The lines
+         *     come from OpenStreetMap (© OpenStreetMap contributors, ODbL), the four it lacks built
+         *     by us along its streets and stops; every line was checked against Yandex's map before
+         *     it went in (`data/buses/README.md`). Only `toshkent` answers; any other place is 404.
+         *     The same for everyone, cached a day.
+         */
+        get: operations["getBusMap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/games": {
         parameters: {
             query?: never;
@@ -1240,14 +1267,14 @@ export interface components {
             quizzes: components["schemas"]["QuizCard"][];
         };
         QuizCard: {
-            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mavzes-<district slug>`; the world: `countries-<area>`, `flags-<area>`, `capitals-<area>` (`dunyo` or a continent). */
+            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mavzes-<district slug>`; the world: `countries-<area>`, `flags-<area>`, `capitals-<area>` (`dunyo` or a continent); Tashkent's buses: `buses-toshkent`. */
             id: string;
             /**
-             * @description What it asks, for the game to name it (with `area`'s name). `mahallas` (KADASTR, decision 0023): a district's mahallas, drawn by `/v1/places/{area}/mahallas`. `mavzes` (KADASTR, decision 0031): a district's mavzes, drawn by `/v1/places/{area}/mavzes`; a district has one only when it has 3 or more. A mavze is any name people use between tuman and mahalla (decision 0031): a kvartal or mavze, a massiv, a daha, an old part of the city, or in Qibray a shaharcha or village.
+             * @description What it asks, for the game to name it (with `area`'s name). `mahallas` (KADASTR, decision 0023): a district's mahallas, drawn by `/v1/places/{area}/mahallas`. `mavzes` (KADASTR, decision 0031): a district's mavzes, drawn by `/v1/places/{area}/mavzes`; a district has one only when it has 3 or more. A mavze is any name people use between tuman and mahalla (decision 0031): a kvartal or mavze, a massiv, a daha, an old part of the city, or in Qibray a shaharcha or village. `buses` (P1111 3.5): Tashkent's routes, drawn by `/v1/places/toshkent/buses`; asked only as name-it: the line is drawn, the player picks its number.
              * @enum {string}
              */
-            topic: "regions" | "districts" | "all-districts" | "mahallas" | "mavzes" | "countries" | "flags" | "capitals";
-            /** @description The place whose map it plays on (`uzbekistan` for regions and all-districts, the part for districts, the district for mahallas, `dunyo` or a continent for the world); also the quiz's face. */
+            topic: "regions" | "districts" | "all-districts" | "mahallas" | "mavzes" | "countries" | "flags" | "capitals" | "buses";
+            /** @description The place whose map it plays on (`uzbekistan` for regions and all-districts, the part for districts, the district for mahallas, `dunyo` or a continent for the world, `toshkent` for buses); also the quiz's face. */
             area: string;
             /**
              * @description 2 for all-districts (the part first, then the district inside it) and for `dunyo`'s three (the continent first, then the country).
@@ -1278,7 +1305,7 @@ export interface components {
             items: components["schemas"]["QuizItem"][];
         };
         QuizItem: {
-            /** @description The place's slug; its shape is in the area's drawing (`/v1/places/{area}/map`), or for two steps in its part's. A mahalla's id (`mahalla-<ref>`, KADASTR) is drawn in `/v1/places/{area}/mahallas`. */
+            /** @description The place's slug; its shape is in the area's drawing (`/v1/places/{area}/map`), or for two steps in its part's. A mahalla's id (`mahalla-<ref>`, KADASTR) is drawn in `/v1/places/{area}/mahallas`. A bus's id (`bus-131`) is its line in `/v1/places/toshkent/buses`; its `name` is its number in all three languages. */
             id: string;
             name: components["schemas"]["Text"];
             /** @description Two steps only. The part of the country it lies in (its shape on the country's drawing), or for `dunyo` its continent; the item is drawn in `/v1/places/{part}/map`. */
@@ -1777,6 +1804,50 @@ export interface components {
             name: components["schemas"]["Text"];
             /** @description As a quiz item's `hint` (decision 0031); the game shows it beside the name when the shape is tapped. Absent when there is none. */
             hint?: components["schemas"]["Text"];
+        };
+        /**
+         * @description Tashkent's buses (P1111 3.5) in the frame of `/v1/places/toshkent/map`: the same
+         *     `width` and `height`, the same units.
+         */
+        BusMap: {
+            /** @example toshkent */
+            slug: string;
+            /** Format: double */
+            width: number;
+            /** Format: double */
+            height: number;
+            /** @description In the quiz's order, the busiest first. */
+            routes: components["schemas"]["BusRoute"][];
+        };
+        BusRoute: {
+            /**
+             * @description `bus-<number>`, lower case: the quiz item's id.
+             * @example bus-9t
+             */
+            slug: string;
+            /**
+             * @description The number on the bus.
+             * @example 9T
+             */
+            number: string;
+            /** @description The line as an SVG path (`M x y L x y …`), one direction, end to end. It may run past the frame where the route leaves the city. */
+            d: string;
+            /** @description The point halfway along the line (`slug` the route's); the game takes the routes nearest to it as the wrong choices. */
+            label: components["schemas"]["PlaceMapPoint"];
+            /** @description The line's bounding box, for the camera after the answer. */
+            box: components["schemas"]["Frame"];
+            from: components["schemas"]["Text"];
+            to: components["schemas"]["Text"];
+            /** @description The route's main stops in order, 5–8 of them, the first `from` and the last `to`; the game names them after the answer. */
+            stops: components["schemas"]["BusStop"][];
+        };
+        BusStop: {
+            /** @description "Chilonzor metrosi", "метро Чиланзар", "Chilonzor metro". */
+            name: components["schemas"]["Text"];
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
         };
         Frame: {
             /** Format: double */
@@ -3021,6 +3092,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MahallaMap"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getBusMap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The drawing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusMap"];
                 };
             };
             404: components["responses"]["Error"];

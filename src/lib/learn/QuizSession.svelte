@@ -28,10 +28,12 @@
 	import { saveAnswer } from './save.js';
 	import MahallaCredit from '#lib/maps/MahallaCredit.svelte'; // KADASTR: result attribution.
 	import Atlas from '#lib/maps/Atlas.svelte';
+	import { busColumns, type BusMap } from '#lib/maps/buses.js';
 
 	let {
 		quiz,
 		base,
+		buses,
 		mode,
 		kind,
 		size,
@@ -39,6 +41,7 @@
 	}: {
 		quiz: Schemas['Quiz'];
 		base: Area;
+		buses?: BusMap; // Tashkent's buses: the line is drawn, the player picks its number
 		mode: Mode;
 		kind: Kind;
 		size: number;
@@ -50,6 +53,7 @@
 	const two = $derived(quiz.card.steps === 2);
 	const flags = $derived(quiz.card.topic === 'flags');
 	const capitals = $derived(quiz.card.topic === 'capitals');
+	const byRoute = $derived(Object.fromEntries((buses?.routes ?? []).map((r) => [r.slug, r])));
 	let headHeight = $state(0); // KADASTR: allow for a wrapped hint and the source below it.
 	const limit = $derived((kind === 'name' ? 10 : two ? 25 : 15) * 1000);
 	const back = $derived('/learn?at=' + encodeURIComponent(base.slug));
@@ -92,6 +96,9 @@
 			: {}
 	);
 	const correction = $derived(phase === 'partMiss' || phase === 'wrong');
+	// a bus: the asked line; after the answer, right or wrong, its stops and "Davom etish"
+	const route = $derived(item && byRoute[item.id]);
+	const answered = $derived(!!route && (phase === 'right' || phase === 'wrong'));
 	const playing = $derived(!!item && phase !== 'cheer' && phase !== 'loading' && phase !== 'error');
 	const low = $derived(mode === 'test' && phase === 'ask' && remaining < 5000);
 	const allKnown = $derived(items.every((i) => i.known));
@@ -115,9 +122,13 @@
 	const best = $derived(returned?.bests.find((b) => b.size === levelSize) ?? previous);
 	const placeName = (slug: string) => tx(area.names[slug] ?? byPlace[slug]?.name);
 	const prompt = $derived(
-		kind === 'name'
-			? t(flags ? 'nameFlag' : capitals ? 'nameCapital' : 'quizWhere')
-			: tx(capitals ? item?.capital : item?.name)
+		route
+			? answered
+				? t('busNumber', { n: route.number }) // the ends are named on the map
+				: t('busWhich')
+			: kind === 'name'
+				? t(flags ? 'nameFlag' : capitals ? 'nameCapital' : 'quizWhere')
+				: tx(capitals ? item?.capital : item?.name)
 	);
 	const stepHint = $derived(
 		base.slug === WORLD
@@ -178,8 +189,9 @@
 				kind === 'name'
 					? shuffled(
 							neighbours(
-								// KADASTR: the selected set's items only, the tiles on its map.
-								parts?.tiles ?? innerArea.drawing.shapes,
+								// the buses whose middles are nearest; KADASTR: the selected set's
+								// items only, the tiles on its map
+								buses?.routes ?? parts?.tiles ?? innerArea.drawing.shapes,
 								asked.place ?? asked.id,
 								choiceCount(session.attempts, levelSize)
 							)
@@ -245,7 +257,7 @@
 		);
 		items = items.map((i) => (i.id === item!.id ? { ...i, known: right } : i));
 		if (right) won = [...won, item.id];
-		else void placeFace(item.place ?? item.id).catch(() => {}); // its face on the end card, ready in time
+		else if (!buses) void placeFace(item.place ?? item.id).catch(() => {}); // its face on the end card, ready in time
 		const last = !session.queue.length;
 		const test =
 			last && mode === 'test'
@@ -268,7 +280,8 @@
 				selected = '';
 				timer = setTimeout(next, 650);
 			}, 650);
-		} else if (stepRight || mode === 'test') {
+		} else if (!buses && (stepRight || mode === 'test')) {
+			// a bus waits for "Davom etish": its stops are the useful part
 			timer = setTimeout(next, stepRight ? (kind === 'name' ? 400 : 600) : 1200);
 		}
 	}
@@ -279,12 +292,19 @@
 		<!-- KADASTR: attribute the result map directly below its borders. -->
 		<div>
 			<div class="mini">
-				<PlaceInParent
-					parent={base.slug}
-					trim={!isWorldArea(base.slug)}
-					cadastreMap={cadastreTopic(quiz.card.topic)}
-					shades={shades(items, two)}
-				/>
+				{#if buses}<PlaceInParent
+						parent={base.slug}
+						routes={buses.routes.map((r) => ({
+							d: r.d,
+							on: items.some((i) => i.id === r.slug && i.known)
+						}))}
+					/>
+				{:else}<PlaceInParent
+						parent={base.slug}
+						trim={!isWorldArea(base.slug)}
+						cadastreMap={cadastreTopic(quiz.card.topic)}
+						shades={shades(items, two)}
+					/>{/if}
 			</div>
 			{#if base.credit}<MahallaCredit />{/if}
 		</div>
@@ -318,22 +338,31 @@
 		</section>
 		{#if session.missed.length}<section class="panel misses">
 				<h2>{t('quizMissed')}</h2>
-				{#each session.missed as id (id)}{@const missed = lookup[id]}
+				{#each session.missed as id (id)}{@const missed = lookup[id]}{@const line = byRoute[id]}
 					<div>
-						<span
-							><PlaceInParent
-								place={missed.place ?? id}
-								on="panel"
-								trim={!isWorldArea(base.slug)}
-							/></span
-						>
-						{#if flags && missed.flag}<img
-								class="flag"
-								src="/flags/{missed.flag}.svg"
-								alt=""
-							/>{/if}
-						{tx(missed.name)}{#if capitals}
-							— {tx(missed.capital)}{/if}
+						{#if line}<span
+								><PlaceInParent
+									parent={base.slug}
+									on="panel"
+									routes={[{ d: line.d, on: true }]}
+								/></span
+							>
+							<b class="d number">{line.number}</b>
+							{tx(line.from)} — {tx(line.to)}
+						{:else}<span
+								><PlaceInParent
+									place={missed.place ?? id}
+									on="panel"
+									trim={!isWorldArea(base.slug)}
+								/></span
+							>
+							{#if flags && missed.flag}<img
+									class="flag"
+									src="/flags/{missed.flag}.svg"
+									alt=""
+								/>{/if}
+							{tx(missed.name)}{#if capitals}
+								— {tx(missed.capital)}{/if}{/if}
 					</div>{/each}
 			</section>{/if}
 		<a href={back}>{t('quizMap')}</a>
@@ -360,12 +389,19 @@
 			captionFlag={caption && flags ? byPlace[selected]?.flag : undefined}
 			shine={phase === 'cheer'}
 			reset={question}
-			headroom={base.credit || isWorldArea(base.slug) ? headHeight + 8 : 0}
+			headroom={base.credit || isWorldArea(base.slug) || buses ? headHeight + 8 : 0}
 			foot={phase === 'cheer'
 				? 24
 				: kind === 'find'
 					? 86
-					: Math.ceil(choices.length / 2) * (flags ? 80 : 64) + 78}
+					: buses
+						? Math.ceil(choices.length / busColumns(choices.length)) * 68 + 78 + (answered ? 78 : 0)
+						: Math.ceil(choices.length / 2) * (flags ? 80 : 64) + 78}
+			names={!!buses}
+			{route}
+			stops={answered}
+			routes={buses && phase === 'cheer' ? buses.routes : []}
+			goldRoutes={items.filter((i) => i.known).map((i) => i.id)}
 		/>
 		<div class="danger" class:on={low} aria-hidden="true"></div>
 		<a class="cap exit" href={back} aria-label={t('close')}>×</a>
@@ -400,7 +436,11 @@
 			{#if mode === 'test'}<span class="cap score">✓ {session.rights}</span>{/if}
 			<span class="cap count">{count} / {levelSize}</span>
 			<div class="controls" class:naming={kind === 'name'}>
-				{#if kind === 'name'}<div class="choices">
+				{#if kind === 'name'}<div
+						class="choices"
+						class:numbers={!!buses}
+						style:--columns={buses ? busColumns(choices.length) : undefined}
+					>
 						{#each choices as id (id)}
 							<button
 								class="btn"
@@ -410,7 +450,8 @@
 								disabled={phase !== 'ask'}
 								onclick={() => submit(id)}
 							>
-								{#if flags && byPlace[id]?.flag}<img
+								{#if byRoute[id]}<span class="lbl">{byRoute[id].number}</span>
+								{:else if flags && byPlace[id]?.flag}<img
 										class="flag"
 										src="/flags/{byPlace[id].flag}.svg"
 										alt={placeName(id)}
@@ -424,7 +465,7 @@
 						class="btn btn-primary"
 						onclick={() => submit(selected)}>{t('quizConfirm')}</button
 					>{/if}
-				{#if mode === 'learn' && correction}<button
+				{#if answered || (!buses && mode === 'learn' && correction)}<button
 						class="btn btn-primary"
 						onclick={() => (partStep ? enterPart() : next())}>{t('quizContinue')}</button
 					>{/if}
@@ -593,7 +634,7 @@
 	}
 	.choices {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-template-columns: repeat(var(--columns, 2), minmax(0, 1fr));
 		gap: 7px;
 	}
 	.choices button {
@@ -605,6 +646,11 @@
 	}
 	.choices button:disabled {
 		opacity: 1;
+	}
+	/* a bus's number, big and leaning, as it reads on the bus */
+	.numbers button {
+		min-height: 56px;
+		font-size: clamp(26px, 7vw, 32px);
 	}
 	.choices .yes {
 		background: var(--key-hi);
@@ -641,6 +687,10 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
+	}
+	.misses .number {
+		min-width: 2.2em;
+		font-size: 20px;
 	}
 	.misses span {
 		display: block;

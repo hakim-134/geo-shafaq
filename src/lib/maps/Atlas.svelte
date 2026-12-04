@@ -9,6 +9,7 @@
 	import { shortName } from '#lib/maps/progress.js';
 	import { t, tx } from '#lib/i18n/index.svelte.js';
 	import { bounds, CITY, REGION, WORLD, isWorldArea, type Area, type quizParts } from './area.js';
+	import { alongLine, placeStops, type BusRoute } from './buses.js';
 
 	// The shared atlas for Play, Friends and Learn. Browsing opens parts in place and selects
 	// leaves. The city is reached through its region. Quizzes keep the administrative areas
@@ -37,7 +38,12 @@
 		shine = false,
 		reset = 0,
 		headroom = 0, // KADASTR: measured question and credit.
-		foot = 54
+		foot = 54,
+		names = false, // a bus quiz names the districts where they fit: there they are not the answer
+		routes = [], // Tashkent's buses over the city (the tab, a learned set): taps pass through
+		goldRoutes = [], // of them, the ones the player knows
+		route, // the asked bus: one bold line, the city and all of it in view
+		stops = false // after the answer: its stops named, the camera on the route
 	}: {
 		area: Area;
 		browse?: boolean;
@@ -63,6 +69,11 @@
 		reset?: number;
 		headroom?: number; // KADASTR: keep the drawing clear of the whole quiz header.
 		foot?: number;
+		names?: boolean;
+		routes?: BusRoute[];
+		goldRoutes?: string[];
+		route?: BusRoute;
+		stops?: boolean;
 	} = $props();
 
 	type Point = { x: number; y: number };
@@ -95,6 +106,9 @@
 	const cameraAt = $derived(`translate(${camera.x} ${camera.y}) scale(${camera.k})`);
 	const sx = $derived(box.w / area.drawing.width),
 		sy = $derived(box.h / area.drawing.height);
+	// the drawing's units in the camera's (a bus's line and stops are in the city's drawing)
+	const onMap = (p: Point) => ({ x: box.x + p.x * sx, y: box.y + p.y * sy });
+	const named = $derived(browse || names);
 	// KADASTR: only the selected quiz's places are tiles.
 	const own = $derived(parts?.tiles ?? area.drawing.shapes);
 	const tiles = $derived(
@@ -123,15 +137,24 @@
 			h: Math.max(...rects.map((r) => r.y + r.h)) - y
 		};
 	}
+	// the asked bus: the city and the whole route, even where it leaves the city
+	const routeBox = $derived(
+		route && {
+			...onMap(route.box),
+			w: route.box.w * sx,
+			h: route.box.h * sy
+		}
+	);
+	const held = $derived(routeBox ? union([box, routeBox]) : box);
 	const home = $derived.by(() => {
 		const top = browse ? 12 : head,
 			bottom = browse ? 12 + (area.credit ? 18 : 0) : foot; // KADASTR: the source on Learn.
 		const fit = (left: number, upper: number, w: number, h: number) => {
-			const k = Math.min(Math.max(32, w) / box.w, Math.max(32, h) / box.h);
+			const k = Math.min(Math.max(32, w) / held.w, Math.max(32, h) / held.h);
 			return {
 				k,
-				x: inset + left + w / 2 - (box.x + box.w / 2) * k,
-				y: upper + h / 2 - (box.y + box.h / 2) * k
+				x: inset + left + w / 2 - (held.x + held.w / 2) * k,
+				y: upper + h / 2 - (held.y + held.h / 2) * k
 			};
 		};
 		const whole = fit(14, top, fitWidth - 28, height - top - bottom);
@@ -171,11 +194,28 @@
 		}
 		positioned = true;
 	}
+	// after a bus answer the camera glides to the route, room left at its sides for the names of
+	// the stops at its edges; never further out than the whole view (the route fits there already)
+	const focus = $derived.by(() => {
+		if (!routeBox || !stops) return undefined;
+		const free = height - foot - head,
+			side = Math.min(120, Math.max(64, width * 0.22));
+		const fit = Math.min(
+			(width - 2 * side) / Math.max(routeBox.w, 0.01),
+			(free - 80) / Math.max(routeBox.h, 0.01)
+		);
+		const k = Math.min(home.k * 5, Math.max(home.k, fit));
+		return {
+			k,
+			x: width / 2 - (routeBox.x + routeBox.w / 2) * k,
+			y: head + free / 2 - (routeBox.y + routeBox.h / 2) * k
+		};
+	});
 	let previousWorld: boolean | undefined;
 	$effect(() => {
 		const jump = previousWorld !== undefined && previousWorld !== world;
 		previousWorld = world;
-		const target = home;
+		const target = focus ?? home;
 		void reset;
 		if (fitWidth && width && height)
 			untrack(() => {
@@ -246,9 +286,11 @@
 
 	// Measure once per map, font and size. Keep the rings for fitting names in a cropped view.
 	const compactWorld = $derived(area.slug === WORLD && fitWidth <= 430);
-	const fontSize = $derived(compactWorld ? 11 : 12);
+	// a laptop's quiz screen is far from the eyes: a bus quiz's names a little bigger there
+	const wide = $derived(!browse && width > 960);
+	const fontSize = $derived(compactWorld ? 11 : wide ? 14 : 12);
 	const labels = $derived.by((): MapName[] => {
-		if (!browse || !fitWidth || !width || !height) return [];
+		if (!named || !fitWidth || !width || !height) return [];
 		void fontVersion;
 		const measure = document.createElement('canvas').getContext('2d');
 		if (!measure) return [];
@@ -261,7 +303,7 @@
 			const name = world ? fullName : shortName(fullName);
 			if (!name) continue;
 			const w = measure.measureText(name).width + (compactWorld ? 2 : 4),
-				h = compactWorld ? 12 : 14;
+				h = compactWorld ? 12 : fontSize + 2;
 			const rings = pieces(tile.d).map((piece) =>
 				points(piece).map(([x, y]): [number, number] => [box.x + x * sx, box.y + y * sy])
 			);
@@ -287,7 +329,7 @@
 	let touching = $state(false);
 	let rested = $state.raw<{ at: Camera; area: Area }>();
 	$effect(() => {
-		if (!browse || touching) return;
+		if (!named || touching) return;
 		const snapshot = { at: camera, area };
 		const timer = setTimeout(() => (rested = snapshot), 120);
 		return () => clearTimeout(timer);
@@ -297,8 +339,55 @@
 	// KADASTR: reserve the actual attribution footprint, including when the language changes.
 	let creditWidth = $state(0),
 		creditHeight = $state(0);
+	// The asked bus's line on screen at rest (the districts' names keep clear of it); after the
+	// answer, its stops and where their names go: the ends always, a middle stop only with its
+	// name (one with no room loses its dot too).
+	const line = $derived(
+		route && still
+			? points(route.d).map(([x, y]) => {
+					const p = onMap({ x, y });
+					return { x: p.x * still.k + still.x, y: p.y * still.k + still.y };
+				})
+			: []
+	);
+	const STOP = 6; // a middle stop's dot; an end's is bigger
+	const stopSize = $derived(wide ? 15 : 12); // an end's name is a pixel bigger
+	const stopNames = $derived.by(() => {
+		if (!route || !stops || !still || !width) return [];
+		void fontVersion;
+		const measure = document.createElement('canvas').getContext('2d');
+		if (!measure) return [];
+		const family = getComputedStyle(svg).getPropertyValue('--f-text') || 'sans-serif';
+		const last = route.stops.length - 1;
+		const spots = route.stops.map((s, i) => {
+			const p = onMap(s),
+				end = i === 0 || i === last,
+				name = tx(s.name);
+			measure.font = `${end ? 800 : 700} ${stopSize + Number(end)}px ${family}`;
+			// the box the letters take, as the page draws them: the name sits on its baseline
+			const m = measure.measureText(name);
+			return {
+				x: p.x * still.k + still.x,
+				y: p.y * still.k + still.y,
+				w: m.width + 4,
+				h: Math.ceil(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent),
+				rise: m.fontBoundingBoxAscent,
+				end,
+				name
+			};
+		});
+		const free = { x: 6, y: head, w: width - 12, h: height - foot - head };
+		const placed = placeStops(spots, line, free, [], STOP + 1);
+		return spots.flatMap((s, i) => {
+			const r = placed[i];
+			return r ? [{ ...r, name: s.name, end: s.end, rise: s.rise, dot: s }] : [];
+		});
+	});
 	const obstacles = $derived.by(() => {
 		const rects: Rect[] = [];
+		if (!browse)
+			rects.push({ x: 0, y: 0, w: width, h: head }, { x: 0, y: height - foot, w: width, h: foot });
+		rects.push(...alongLine(line));
 		if (back) rects.push({ x: inset + 6, y: 6, w: 52, h: 52 });
 		if (still && isZoomed(still)) rects.push({ x: width - inset - 56, y: 12, w: 44, h: 44 });
 		if (area.credit)
@@ -327,7 +416,8 @@
 		if (browse && back && x - w / 2 < inset + 62) upper = 62;
 		if (browse && isZoomed(at) && x + w / 2 > width - inset - 60) upper = 60;
 		// KADASTR: keep the caption above the source.
-		if (browse && area.credit && x + w / 2 > width - inset - 12 - creditWidth) lower -= creditHeight;
+		if (browse && area.credit && x + w / 2 > width - inset - 12 - creditWidth)
+			lower -= creditHeight;
 		const top = main.y * at.k + at.y,
 			bottom = top + main.h * at.k;
 		const above = top - 8 - h / 2,
@@ -339,7 +429,8 @@
 		return { x, y: Math.max(upper + h / 2, Math.min(lower - h / 2, preferred)) };
 	}
 	const layout = $derived.by(() => {
-		if (!browse || !still) return { names: [], preferBelow: false };
+		// a bus's answer: the map is its stops' alone, the districts' names fade out
+		if (!named || !still || stops) return { names: [], preferBelow: false };
 		const place = (blocked: Rect[]) => visibleNames(labels, still, home.k, width, height, blocked);
 		const above = captionAt(still, false);
 		if (!above) return { names: place(obstacles), preferBelow: false };
@@ -528,209 +619,266 @@
 </script>
 
 <div class="fit-frame" bind:clientWidth={fitWidth}>
-<div class="map" class:browse style:--fit-inset="{inset}px" bind:clientWidth={width} bind:clientHeight={height}>
-	<svg
-		bind:this={svg}
+	<div
+		class="map"
 		class:browse
-		class:picker={!!fills}
-		role="group"
-		aria-label={area.slug === WORLD ? t('world') : tx(area.name)}
-		onpointerdown={pointerDown}
-		onpointermove={pointerMove}
-		onpointerup={pointerUp}
-		onpointercancel={release}
-		onlostpointercapture={release}
-		onwheel={wheel}
+		style:--fit-inset="{inset}px"
+		bind:clientWidth={width}
+		bind:clientHeight={height}
 	>
-		<defs
-			><linearGradient id="{uid}-milk" x2="0" y2="1"
-				><stop stop-color="var(--tile-a)" /><stop
-					offset="1"
-					stop-color="var(--tile-b)"
-				/></linearGradient
-			><linearGradient id="{uid}-gold" x2="0" y2="1"
-				><stop stop-color="var(--gold-hi)" /><stop
-					offset="1"
-					stop-color="var(--gold)"
-				/></linearGradient
-			><linearGradient id="{uid}-shine" x2="1" y2="0.35"
-				><stop offset="0.3" stop-color="var(--gold-hi)" stop-opacity="0" /><stop
-					offset="0.5"
-					stop-color="var(--tile-lit)"
-					stop-opacity="0.85"
-				/><stop offset="0.7" stop-color="var(--gold-hi)" stop-opacity="0" /></linearGradient
-			>{#if inside}
-				<radialGradient id="{uid}-edge" r="49%">
-					<stop offset="0.6" stop-color="white" />
-					<stop offset="1" stop-color="white" stop-opacity="0" />
-				</radialGradient>
-				<mask id="{uid}-surround" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
-					<rect {width} {height} fill="url(#{uid}-edge)" />
-				</mask>
-				{#if continent}{@const f = onScreen(box)}
-					<radialGradient id="{uid}-fade" r="50%">
-						<stop offset="0.6" stop-color="white" />
-						<stop offset="0.94" stop-color="white" stop-opacity="0" />
-					</radialGradient>
-					<mask id="{uid}-frame" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
-						<rect x={f.x} y={f.y} width={f.w} height={f.h} fill="url(#{uid}-fade)" />
-					</mask>
-					<!-- a country the frame cuts (Russia on Europe's map) fades out just past it -->
-					<filter
-						id="{uid}-soft"
-						filterUnits="userSpaceOnUse"
-						x={f.x - 80}
-						y={f.y - 80}
-						width={f.w + 160}
-						height={f.h + 160}><feGaussianBlur stdDeviation="6" /></filter
-					>
-					<mask id="{uid}-beyond" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
-						<!-- half faded at the frame, gone ~12 px past it: before the map's own edge -->
-						<rect x={f.x} y={f.y} width={f.w} height={f.h} fill="white" filter="url(#{uid}-soft)" />
-					</mask>
-				{/if}
-			{/if}{#if shine}<clipPath id="{uid}-land"
-					>{#each tiles as s (s.slug)}<path d={s.d} />{/each}</clipPath
-				>{/if}</defs
+		<svg
+			bind:this={svg}
+			class:browse
+			class:picker={!!fills}
+			role="group"
+			aria-label={area.slug === WORLD ? t('world') : tx(area.name)}
+			onpointerdown={pointerDown}
+			onpointermove={pointerMove}
+			onpointerup={pointerUp}
+			onpointercancel={release}
+			onlostpointercapture={release}
+			onwheel={wheel}
 		>
-		{#if inside || world}
-			<g
-				class="surround"
-				class:world-ground={world}
-				mask={inside ? `url(#${uid}-surround)` : undefined}
-				aria-hidden="true"
+			<defs
+				><linearGradient id="{uid}-milk" x2="0" y2="1"
+					><stop stop-color="var(--tile-a)" /><stop
+						offset="1"
+						stop-color="var(--tile-b)"
+					/></linearGradient
+				><linearGradient id="{uid}-gold" x2="0" y2="1"
+					><stop stop-color="var(--gold-hi)" /><stop
+						offset="1"
+						stop-color="var(--gold)"
+					/></linearGradient
+				><linearGradient id="{uid}-shine" x2="1" y2="0.35"
+					><stop offset="0.3" stop-color="var(--gold-hi)" stop-opacity="0" /><stop
+						offset="0.5"
+						stop-color="var(--tile-lit)"
+						stop-opacity="0.85"
+					/><stop offset="0.7" stop-color="var(--gold-hi)" stop-opacity="0" /></linearGradient
+				>{#if inside}
+					<radialGradient id="{uid}-edge" r="49%">
+						<stop offset="0.6" stop-color="white" />
+						<stop offset="1" stop-color="white" stop-opacity="0" />
+					</radialGradient>
+					<mask id="{uid}-surround" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
+						<rect {width} {height} fill="url(#{uid}-edge)" />
+					</mask>
+					{#if continent}{@const f = onScreen(box)}
+						<radialGradient id="{uid}-fade" r="50%">
+							<stop offset="0.6" stop-color="white" />
+							<stop offset="0.94" stop-color="white" stop-opacity="0" />
+						</radialGradient>
+						<mask id="{uid}-frame" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
+							<rect x={f.x} y={f.y} width={f.w} height={f.h} fill="url(#{uid}-fade)" />
+						</mask>
+						<!-- a country the frame cuts (Russia on Europe's map) fades out just past it -->
+						<filter
+							id="{uid}-soft"
+							filterUnits="userSpaceOnUse"
+							x={f.x - 80}
+							y={f.y - 80}
+							width={f.w + 160}
+							height={f.h + 160}><feGaussianBlur stdDeviation="6" /></filter
+						>
+						<mask id="{uid}-beyond" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
+							<!-- half faded at the frame, gone ~12 px past it: before the map's own edge -->
+							<rect
+								x={f.x}
+								y={f.y}
+								width={f.w}
+								height={f.h}
+								fill="white"
+								filter="url(#{uid}-soft)"
+							/>
+						</mask>
+					{/if}
+				{/if}{#if shine}<clipPath id="{uid}-land"
+						>{#each tiles as s (s.slug)}<path d={s.d} />{/each}</clipPath
+					>{/if}</defs
 			>
-				<g transform="{cameraAt} {area.surroundAt}">
-					{#each area.surround as s (s.slug)}<path d={s.d} />{/each}
-				</g>
-				<!-- the world's neighbours fade to nothing before the continent's frame ends -->
-				{#if worldGround.length}<g mask={continent ? `url(#${uid}-frame)` : undefined}
-						><g
+			{#if inside || world}
+				<g
+					class="surround"
+					class:world-ground={world}
+					mask={inside ? `url(#${uid}-surround)` : undefined}
+					aria-hidden="true"
+				>
+					<g transform="{cameraAt} {area.surroundAt}">
+						{#each area.surround as s (s.slug)}<path d={s.d} />{/each}
+					</g>
+					<!-- the world's neighbours fade to nothing before the continent's frame ends -->
+					{#if worldGround.length}<g mask={continent ? `url(#${uid}-frame)` : undefined}
+							><g
+								class="plain-ground"
+								transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
+							>
+								{#each worldGround as s}<path d={s.d} />{/each}
+							</g></g
+						>{/if}
+					{#if ground.length}<g
 							class="plain-ground"
 							transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
 						>
-							{#each worldGround as s}<path d={s.d} />{/each}
-						</g></g
-					>{/if}
-				{#if ground.length}<g
-						class="plain-ground"
-						transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
-					>
-						{#each ground as s}<path d={s.d} />{/each}
-					</g>{/if}
-			</g>
-		{/if}
-		<!-- the mask is in screen pixels, so it sits outside the camera's transform -->
-		<g mask={continent ? `url(#${uid}-beyond)` : undefined}>
-			<g transform={cameraAt}>
-				<g transform="translate({box.x} {box.y}) scale({sx} {sy})">
-					{#each tiles as s (s.slug)}
-						<!-- svelte-ignore a11y_no_noninteractive_tabindex (only selectable paths enter the tab order) -->
-						<path
-							data-slug={s.slug}
-							data-x={s.label.x}
-							data-y={s.label.y}
-							d={s.d}
-							style:--fill={fill(s.slug)}
-							style:--outline={lines[s.slug]}
-							class:outlined={!!lines[s.slug]}
-							class:asked={s.slug === asked}
-							class:selected={s.slug === selected}
-							class:wrong={s.slug === wrong}
-							class:correct={s.slug === correct || s.slug === right}
-							role={interactive ? 'button' : 'img'}
-							tabindex={interactive ? 0 : undefined}
-							aria-label={tx(area.names[s.slug])}
-							onkeydown={(e) => keys(e, s.slug)}
-						/>
-					{/each}
-					<!-- the marked shapes again on top, so no neighbour's seam covers their outline -->
-					{#each tiles.filter((s) => marks.includes(s.slug)) as s (s.slug)}<path
-							class="top"
-							aria-hidden="true"
-							d={s.d}
-							style:--fill={fill(s.slug)}
-							style:--outline={lines[s.slug]}
-							class:outlined={!!lines[s.slug]}
-							class:asked={s.slug === asked}
-							class:selected={s.slug === selected}
-							class:wrong={s.slug === wrong}
-							class:correct={s.slug === correct || s.slug === right}
-						/>{/each}
-					{#if shine}<g class="shine" clip-path="url(#{uid}-land)" aria-hidden="true"
-							><rect
-								width={area.drawing.width}
-								height={area.drawing.height}
-								fill="url(#{uid}-shine)"
-							/></g
-						>{/if}
+							{#each ground as s}<path d={s.d} />{/each}
+						</g>{/if}
+				</g>
+			{/if}
+			<!-- the mask is in screen pixels, so it sits outside the camera's transform -->
+			<g mask={continent ? `url(#${uid}-beyond)` : undefined}>
+				<g transform={cameraAt}>
+					<g transform="translate({box.x} {box.y}) scale({sx} {sy})">
+						{#each tiles as s (s.slug)}
+							<!-- svelte-ignore a11y_no_noninteractive_tabindex (only selectable paths enter the tab order) -->
+							<path
+								data-slug={s.slug}
+								data-x={s.label.x}
+								data-y={s.label.y}
+								d={s.d}
+								style:--fill={fill(s.slug)}
+								style:--outline={lines[s.slug]}
+								class:outlined={!!lines[s.slug]}
+								class:asked={s.slug === asked}
+								class:selected={s.slug === selected}
+								class:wrong={s.slug === wrong}
+								class:correct={s.slug === correct || s.slug === right}
+								role={interactive ? 'button' : 'img'}
+								tabindex={interactive ? 0 : undefined}
+								aria-label={tx(area.names[s.slug])}
+								onkeydown={(e) => keys(e, s.slug)}
+							/>
+						{/each}
+						<!-- the marked shapes again on top, so no neighbour's seam covers their outline -->
+						{#each tiles.filter((s) => marks.includes(s.slug)) as s (s.slug)}<path
+								class="top"
+								aria-hidden="true"
+								d={s.d}
+								style:--fill={fill(s.slug)}
+								style:--outline={lines[s.slug]}
+								class:outlined={!!lines[s.slug]}
+								class:asked={s.slug === asked}
+								class:selected={s.slug === selected}
+								class:wrong={s.slug === wrong}
+								class:correct={s.slug === correct || s.slug === right}
+							/>{/each}
+						{#if shine}<g class="shine" clip-path="url(#{uid}-land)" aria-hidden="true"
+								><rect
+									width={area.drawing.width}
+									height={area.drawing.height}
+									fill="url(#{uid}-shine)"
+								/></g
+							>{/if}
+					</g>
 				</g>
 			</g>
-		</g>
-		{#each dots as tile (tile.slug)}
-			{@const p = screen(tile)}
-			<circle
-				aria-hidden="true"
-				cx={p.x}
-				cy={p.y}
-				r="5"
-				data-slug={tile.slug}
-				style:--fill={fill(tile.slug)}
-				class:asked={tile.slug === asked}
-				class:selected={tile.slug === selected}
-				class:wrong={tile.slug === wrong}
-				class:correct={tile.slug === correct || tile.slug === right}
-			/>
-		{/each}
-	</svg>
-	{#if browse}
-		<svg class="names" aria-hidden="true" style:--name-size="{fontSize}px">
-			{#each layout.names as l (l.slug)}
-				{@const p = screen(l)}
-				<text transition:fade={{ duration: prefersReducedMotion.current ? 0 : 150 }} x={p.x} y={p.y}>{l.name}</text>
+			<!-- the buses: lines over the districts that take no taps; the known ones gold, the asked one
+		     bold, on a deep-teal edge and a light halo so it reads on milk and on the ground alike -->
+			{#if routes.length || route}<g class="routes" aria-hidden="true" transform={cameraAt}
+					><g transform="translate({box.x} {box.y}) scale({sx} {sy})"
+						>{#each routes.filter((r) => !goldRoutes.includes(r.slug)) as r (r.slug)}<path
+								class="faint"
+								d={r.d}
+							/>{/each}{#each routes.filter((r) => goldRoutes.includes(r.slug)) as r (r.slug)}<path
+								class="edge"
+								d={r.d}
+							/>{/each}{#each routes.filter((r) => goldRoutes.includes(r.slug)) as r (r.slug)}<path
+								class="gold"
+								d={r.d}
+							/>{/each}{#if route}<path class="halo" d={route.d} /><path
+								class="edge asked"
+								d={route.d}
+							/><path class="gold asked" d={route.d} />{/if}</g
+					></g
+				>{/if}
+			{#if route}{#each [route.stops[0], route.stops.at(-1)] as s, i (i)}{#if s}{@const p = screen(
+							onMap(s)
+						)}<circle
+							class="stop end"
+							aria-hidden="true"
+							cx={p.x}
+							cy={p.y}
+							r={STOP + 1}
+						/>{/if}{/each}{/if}
+			{#each dots as tile (tile.slug)}
+				{@const p = screen(tile)}
+				<circle
+					aria-hidden="true"
+					cx={p.x}
+					cy={p.y}
+					r="5"
+					data-slug={tile.slug}
+					style:--fill={fill(tile.slug)}
+					class:asked={tile.slug === asked}
+					class:selected={tile.slug === selected}
+					class:wrong={tile.slug === wrong}
+					class:correct={tile.slug === correct || tile.slug === right}
+				/>
 			{/each}
 		</svg>
-	{/if}
-	{#if caption && anchor}<span
-			class="cap caption"
-			class:hinted={!!captionHint}
-			bind:clientWidth={captionWidth}
-			bind:clientHeight={captionHeight}
-			style:left="{bubble?.x ?? 0}px"
-			style:top="{bubble?.y ?? 0}px"
-			>{#if captionFlag}<img src="/flags/{captionFlag}.svg" alt="" />{/if}{#if captionHint}<strong
-					>{caption}</strong
-				><small>{captionHint}</small>{:else}{caption}{/if}</span
-		>{/if}
-	<!-- KADASTR: a district’s up destination is its parent. -->
-	{#if back}<button
-			class="btn back"
-			class:world-link={upFromRoot || continent}
-			aria-label={upFromRoot ? t('asia') : continent ? t('world') : t('zoomOut')}
-			onclick={() => onnavigate?.(upFromRoot ? 'osiyo' : area.up)}
-			><PlaceInParent
-				place={upFromRoot ? 'country-uz' : area.slug}
-				trim={!upFromRoot && !world}
-				on="panel"
-			/>{#if upFromRoot}<small>{t('asia')}</small>{:else if continent}<small>{t('world')}</small
-				>{/if}</button
-		>{/if}
-	{#if zoomed}<button
-			class="cap zoom"
-			class:browse
-			aria-label={t('zoomOut')}
-			onclick={() => move(home, true)}>−</button
-		>{/if}
-	<!-- KADASTR: the source at the tab map's corner; a quiz shows it under its question. -->
-	{#if area.credit && browse}<div
-			class="credit"
-			bind:clientWidth={creditWidth}
-			bind:clientHeight={creditHeight}
-		>
-			<MahallaCredit />
-		</div>{/if}
-</div>
-
+		{#if named}
+			<svg class="names" class:quiet={!browse} aria-hidden="true" style:--name-size="{fontSize}px">
+				{#each layout.names as l (l.slug)}
+					{@const p = screen(l)}
+					<text
+						transition:fade={{ duration: prefersReducedMotion.current ? 0 : 150 }}
+						x={p.x}
+						y={p.y}>{l.name}</text
+					>
+				{/each}
+				<!-- a bus's stops, a dot and its name each, once the camera rests on the route -->
+				{#if stopNames.length && still === camera}<g
+						class="stops"
+						style:--stop-size="{stopSize}px"
+						transition:fade={{ duration: prefersReducedMotion.current ? 0 : 200 }}
+						>{#each stopNames as n, i (i)}{#if !n.end}<circle
+									class="stop"
+									cx={n.dot.x}
+									cy={n.dot.y}
+									r={STOP - 1}
+								/>{/if}<text class:end={n.end} x={n.x + n.w / 2} y={n.y + n.rise}>{n.name}</text
+							>{/each}</g
+					>{/if}
+			</svg>
+		{/if}
+		{#if caption && anchor}<span
+				class="cap caption"
+				class:hinted={!!captionHint}
+				bind:clientWidth={captionWidth}
+				bind:clientHeight={captionHeight}
+				style:left="{bubble?.x ?? 0}px"
+				style:top="{bubble?.y ?? 0}px"
+				>{#if captionFlag}<img src="/flags/{captionFlag}.svg" alt="" />{/if}{#if captionHint}<strong
+						>{caption}</strong
+					><small>{captionHint}</small>{:else}{caption}{/if}</span
+			>{/if}
+		<!-- KADASTR: a district’s up destination is its parent. -->
+		{#if back}<button
+				class="btn back"
+				class:world-link={upFromRoot || continent}
+				aria-label={upFromRoot ? t('asia') : continent ? t('world') : t('zoomOut')}
+				onclick={() => onnavigate?.(upFromRoot ? 'osiyo' : area.up)}
+				><PlaceInParent
+					place={upFromRoot ? 'country-uz' : area.slug}
+					trim={!upFromRoot && !world}
+					on="panel"
+				/>{#if upFromRoot}<small>{t('asia')}</small>{:else if continent}<small>{t('world')}</small
+					>{/if}</button
+			>{/if}
+		{#if zoomed}<button
+				class="cap zoom"
+				class:browse
+				aria-label={t('zoomOut')}
+				onclick={() => move(home, true)}>−</button
+			>{/if}
+		<!-- KADASTR: the source at the tab map's corner; a quiz shows it under its question. -->
+		{#if area.credit && browse}<div
+				class="credit"
+				bind:clientWidth={creditWidth}
+				bind:clientHeight={creditHeight}
+			>
+				<MahallaCredit />
+			</div>{/if}
+	</div>
 </div>
 
 <style>
@@ -875,6 +1023,57 @@
 		position: absolute;
 		inset: 0;
 		pointer-events: none;
+	}
+	/* in a bus quiz the districts' names only help to read where the line goes */
+	.quiet > text {
+		fill-opacity: 0.6;
+	}
+	.routes path {
+		fill: none;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		pointer-events: none;
+	}
+	.routes .faint {
+		stroke: var(--ring-deep);
+		stroke-opacity: 0.32;
+		stroke-width: 1.5;
+	}
+	.routes .edge {
+		stroke: var(--ring-deep);
+		stroke-width: 4.5;
+	}
+	.routes .gold {
+		stroke: var(--gold);
+		stroke-width: 2.5;
+	}
+	.routes .halo {
+		stroke: var(--tile-a);
+		stroke-opacity: 0.85;
+		stroke-width: 11;
+	}
+	.routes .edge.asked {
+		stroke-width: 7.5;
+	}
+	.routes .gold.asked {
+		stroke-width: 4.5;
+	}
+	circle.stop {
+		fill: var(--tile-a);
+		stroke: var(--ring-deep);
+		stroke-width: 2.5;
+		pointer-events: none;
+	}
+	circle.stop.end {
+		fill: var(--ring-deep);
+		stroke: var(--tile-a);
+	}
+	.stops text {
+		dominant-baseline: alphabetic;
+		font: 700 var(--stop-size) var(--f-text);
+	}
+	.stops text.end {
+		font: 800 calc(var(--stop-size) + 1px) var(--f-text);
 	}
 	text {
 		text-anchor: middle;

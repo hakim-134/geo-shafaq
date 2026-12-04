@@ -4,6 +4,7 @@
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { getQuiz } from '#lib/learn/save.js';
 	import { cadastreTopic, loadArea } from '#lib/maps/area.js';
+	import { busMap } from '#lib/maps/buses.js';
 	import QuizSession from '#lib/learn/QuizSession.svelte';
 	import type { Mode } from '#lib/learn/engine.js';
 	let run = $state(0);
@@ -12,11 +13,13 @@
 	const kind = $derived(page.url.searchParams.get('kind') === 'name' ? 'name' : 'find');
 	async function load(slug: string) {
 		const quiz = await getQuiz(slug);
+		const buses = quiz.card.topic === 'buses';
 		// KADASTR: each district quiz uses its topic’s drawing.
-		return {
-			quiz,
-			base: await loadArea(quiz.card.area, false, cadastreTopic(quiz.card.topic))
-		};
+		const [base, lines] = await Promise.all([
+			loadArea(quiz.card.area, false, cadastreTopic(quiz.card.topic)),
+			buses ? busMap(quiz.card.area) : undefined
+		]);
+		return { quiz, base, buses: lines };
 	}
 	const request = $derived.by(() => {
 		void run;
@@ -39,7 +42,7 @@
 	{:then data}
 		<QuizSession
 			{...data}
-			{kind}
+			kind={data.buses ? 'name' : kind}
 			{mode}
 			size={Number(page.url.searchParams.get('size'))}
 			onrestart={restart}

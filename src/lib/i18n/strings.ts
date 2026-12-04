@@ -24,6 +24,11 @@ const uz = {
 	firstContinent: 'Avval qit’asini toping',
 	thenCountry: 'Endi davlatning o‘zini toping',
 	quizCapital: 'Poytaxti — {name}',
+	districts: 'Tumanlar', // Tashkent's card switch: its districts or its buses
+	buses: 'Avtobuslar',
+	busesTitle: 'Toshkent avtobuslari',
+	busWhich: 'Bu qaysi avtobus?',
+	busNumber: '{n}-avtobus',
 	quizMavzes: '{place} mavzelari', // KADASTR: district mavze quiz title.
 	mahallas: 'Mahallalar', // KADASTR: district quiz switch.
 	mavzes: 'Mavzelar', // KADASTR: district quiz switch.
@@ -469,6 +474,11 @@ const en: Dict = {
 	firstContinent: 'First find its continent',
 	thenCountry: 'Now find the country itself',
 	quizCapital: 'Capital — {name}',
+	districts: 'Districts',
+	buses: 'Buses',
+	busesTitle: 'Tashkent’s buses',
+	busWhich: 'Which bus is this?',
+	busNumber: 'Bus {n}',
 	quizMavzes: 'Mavzes of {place}', // KADASTR: district mavze quiz title.
 	mahallas: 'Mahallas', // KADASTR: district quiz switch.
 	mavzes: 'Mavzes', // KADASTR: district quiz switch.
@@ -896,6 +906,11 @@ const ru: Dict = {
 	firstContinent: 'Сначала найдите континент',
 	thenCountry: 'Теперь найдите саму страну',
 	quizCapital: 'Столица — {name}',
+	districts: 'Районы',
+	buses: 'Автобусы',
+	busesTitle: 'Автобусы Ташкента',
+	busWhich: 'Какой это автобус?',
+	busNumber: 'Автобус {n}',
 	quizMavzes: 'Кварталы: {full}', // KADASTR: district mavze quiz title.
 	mahallas: 'Махалли', // KADASTR: district quiz switch.
 	mavzes: 'Кварталы', // KADASTR: district quiz switch.
