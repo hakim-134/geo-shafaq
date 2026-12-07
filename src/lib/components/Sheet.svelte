@@ -14,6 +14,17 @@
 
 	let box = $state<HTMLDivElement>();
 
+	// A sheet opened by a finger lifting (a map's tap) gets the phone's own "click" a moment
+	// later, at the same spot: on the backdrop that has just appeared there. That click must
+	// not close it, or a tap on Profil's map opened and shut the district's sheet at once.
+	let openedAt = 0;
+	$effect.pre(() => {
+		if (open) openedAt = performance.now();
+	});
+	function backdrop() {
+		if (performance.now() - openedAt > 400) onclose();
+	}
+
 	// the element shows the keyboard's ring now (a browser without :focus-visible: say yes, and
 	// the focus goes back as it always did)
 	function byKeyboard(el: Element | null): boolean {
@@ -49,7 +60,7 @@
 </script>
 
 {#if open}
-	<div class="backdrop" onclick={onclose} role="presentation"></div>
+	<div class="backdrop" onclick={backdrop} role="presentation"></div>
 	<div
 		class="sheet on-panel"
 		role="dialog"

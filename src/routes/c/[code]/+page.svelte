@@ -100,9 +100,11 @@
 						{t('challengedBy', { name: ch.by.name })}
 					</h1>
 				</div>
-				<!-- the card's promise: the score to beat, big and gold -->
-				<p class="score beat"><b class="d float">{fmtNum(toBeat)}</b> {t('pointsWord')}</p>
-				<p class="can">{t('canYouBeat')}</p>
+				<!-- the card's promise: the score to beat, big and gold (none to show at 0) -->
+				{#if toBeat}
+					<p class="score beat"><b class="d float">{fmtNum(toBeat)}</b> {t('pointsWord')}</p>
+					<p class="can">{t('canYouBeat')}</p>
+				{/if}
 			{/if}
 		</header>
 

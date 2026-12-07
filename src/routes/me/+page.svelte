@@ -204,8 +204,7 @@
 							href="/rating"
 							label={t('rating')}
 							fact={fmtNum(rating?.value ?? 1000) +
-								' · ' +
-								t('ratedCount', { n: rating?.duels ?? 0 })}
+								(rating?.duels ? ' · ' + t('ratedCount', { n: rating.duels }) : '')}
 							color="var(--gold-lo)"
 						>
 							{#snippet icon()}<svg viewBox="0 0 24 24"
