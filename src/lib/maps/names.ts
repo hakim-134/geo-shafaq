@@ -9,6 +9,7 @@ export type MapName = Point & {
 	w: number;
 	h: number;
 	minZoom: number;
+	outside?: boolean; // this name can extend beyond its shape
 	main: Rect;
 	rings: Ring[];
 };
@@ -161,7 +162,8 @@ export function visibleNames(
 	homeScale: number,
 	width: number,
 	height: number,
-	obstacles: Rect[]
+	obstacles: Rect[],
+	relocate = true
 ) {
 	// All fit and collision tests use map coordinates at the resting camera.
 	const toMap = (r: Rect): Rect => ({
@@ -179,6 +181,18 @@ export function visibleNames(
 		const w = name.w / at.k,
 			h = name.h / at.k;
 		return { x: anchor.x - w / 2, y: anchor.y - h / 2, w, h };
+	}
+
+	function available(box: Rect) {
+		return (
+			box.x >= view.x &&
+			box.y >= view.y &&
+			box.x + box.w <= view.x + view.w &&
+			box.y + box.h <= view.y + view.h &&
+			!occupied.some(
+				(r) => box.x < r.x + r.w && r.x < box.x + box.w && box.y < r.y + r.h && r.y < box.y + box.h
+			)
+		);
 	}
 
 	function placeFallback(name: MapName) {
@@ -203,20 +217,40 @@ export function visibleNames(
 	}
 
 	for (const name of names) {
+		if (name.outside) {
+			// Home keeps its name even when only its outline fits. Reserve it before fitting
+			// neighbours, anchored to visible land and clear of the map controls.
+			const { main } = name;
+			if (
+				main.x + main.w < view.x ||
+				main.x > view.x + view.w ||
+				main.y + main.h < view.y ||
+				main.y > view.y + view.h
+			)
+				continue;
+			const { w, h } = nameBox(name, name);
+			const x = clamp(name.x, view.x + w / 2, view.x + view.w - w / 2);
+			const y = clamp(name.y, view.y + h / 2, view.y + view.h - h / 2);
+			const anchor = { x, y };
+			const right = view.x + view.w,
+				bottom = view.y + view.h;
+			const screen: Ring = [
+				[view.x, view.y],
+				[right, view.y],
+				[right, bottom],
+				[view.x, bottom]
+			];
+			const spot = available(nameBox(name, anchor))
+				? anchor
+				: (nearestFit([screen], view, anchor, w, h, 1 / at.k, occupied) ?? anchor);
+			occupied.push(nameBox(name, spot));
+			placed.push({ ...name, ...spot });
+			continue;
+		}
 		if (name.minZoom * homeScale > at.k) continue;
 		const box = nameBox(name, name);
-		const fitsView =
-			box.x >= view.x &&
-			box.y >= view.y &&
-			box.x + box.w <= view.x + view.w &&
-			box.y + box.h <= view.y + view.h;
-		if (
-			!fitsView ||
-			occupied.some(
-				(r) => box.x < r.x + r.w && r.x < box.x + box.w && box.y < r.y + r.h && r.y < box.y + box.h
-			)
-		) {
-			fallback.push(name);
+		if (!available(box)) {
+			if (relocate) fallback.push(name);
 			continue;
 		}
 		occupied.push(box);

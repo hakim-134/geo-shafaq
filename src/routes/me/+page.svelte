@@ -1,7 +1,8 @@
 <script lang="ts">
 	// The player's own page, kept short: who (the face as a big gold coin, a tap changes it), the
 	// player's own Tashkent (why the game exists: a tap on a district shows its streets), up to
-	// three numbers on a milk strip (never a 0), and a menu to the rest, each a simple page of its own. A guest is
+	// three numbers on a milk strip (never a 0), the last quiz races with friends (none: no section),
+	// and a menu to the rest, each a simple page of its own. A guest is
 	// asked, once, at the end, to keep the games with Telegram. On a laptop the map stands large
 	// at the right and the rest beside it, as the home's map does.
 	import GameBar from '#lib/components/GameBar.svelte';
@@ -10,6 +11,7 @@
 	import Atlas from '#lib/maps/Atlas.svelte';
 	import { CITY, loadPlaceArea } from '#lib/maps/area.js';
 	import DistrictSheet from '#lib/maps/DistrictSheet.svelte';
+	import RaceRow from '#lib/learn/RaceRow.svelte';
 	import { api, call, type Profile, type Schemas } from '#lib/api/client.js';
 	import { ensureSession, session } from '#lib/session.svelte.js';
 	import { openSignIn } from '#lib/account.svelte.js';
@@ -20,6 +22,8 @@
 	let profile = $state<Profile | null>(null);
 	let failed = $state(false);
 	let district = $state<Schemas['PlaceCard'] | null>(null); // tapped on the map
+	let races = $state<Schemas['RacePage'] | null>(null); // the last few; all of them on /races
+	const RACES = 5;
 
 	let city = $state.raw<Awaited<ReturnType<typeof loadPlaceArea>>>();
 	let mapFailed = $state(false);
@@ -37,6 +41,7 @@
 		profile = null;
 		city = undefined;
 		district = null;
+		races = null;
 		void load();
 	});
 
@@ -51,6 +56,19 @@
 		}
 	}
 
+	// the profile stands without them: a failed list is no section
+	async function loadRaces() {
+		const version = session.version;
+		try {
+			const page = await call(
+				api().GET('/v1/me/races', { params: { query: { limit: RACES, page: 1 } } })
+			);
+			if (session.version === version) races = page;
+		} catch {
+			/* no section */
+		}
+	}
+
 	async function load() {
 		const version = session.version;
 		failed = false;
@@ -58,6 +76,7 @@
 			await ensureSession();
 			if (session.version !== version) return;
 			void loadCity();
+			void loadRaces();
 			const result = await call(api().GET('/v1/me/profile'));
 			if (session.version === version) profile = result;
 		} catch {
@@ -151,6 +170,21 @@
 							<div><b>{fmtNum(profile.stats.perfect)}</b><span>{t('statPerfect')}</span></div>
 						{/if}
 					</div>
+				{/if}
+
+				<!-- the last races with friends, to go over with them (P1111 3.6); none: no section -->
+				{#if races?.races.length}
+					<section class="races">
+						<header class="races-head">
+							<h2 class="section-title">{t('raceHistory')}</h2>
+							{#if races.total > races.races.length}
+								<a class="all chip" href="/races">{t('filterAll')}</a>
+							{/if}
+						</header>
+						<div class="panel-list">
+							{#each races.races as r (r.id)}<RaceRow race={r} />{/each}
+						</div>
+					</section>
 				{/if}
 
 				<nav class="panel-list">
@@ -415,6 +449,28 @@
 		font-size: 30px;
 	}
 
+	.races {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.races-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding-left: 4px;
+	}
+	/* "Hammasi": a quiet chip at the heading's right, to every race */
+	.all {
+		display: inline-flex;
+		align-items: center;
+		min-height: 36px;
+		padding: 0 14px;
+		border-radius: 999px;
+		font-size: 14px;
+	}
+
 	.save {
 		display: flex;
 		flex-direction: column;
@@ -487,6 +543,10 @@
 		}
 		.details {
 			grid-area: details;
+		}
+		/* the heading clear of the face over it: about 24 px, as the menu's card from the races' */
+		.races {
+			margin-top: 12px;
 		}
 	}
 </style>

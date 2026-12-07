@@ -92,6 +92,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/races": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The player's finished quiz races with friends, newest first (P1111 3.6). */
+        get: operations["listMyRaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/streets": {
         parameters: {
             query?: never;
@@ -958,6 +975,74 @@ export interface paths {
         put?: never;
         /** The host changes the map or the rules, between games (back to the lobby). */
         post: operations["setRoomRules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rooms/{code}/quiz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The host sets the quiz the room races at, or (no `quiz`) goes back to streets; between games (back to the lobby).
+         * @description P1111 3.6, "Do‘stlar bilan": a room with a quiz plays a race of it instead of streets.
+         *     The room's map and rules stay as they were, for when it goes back to streets. Errors:
+         *     `bad_input` (an unknown quiz, a size that is not one of its levels, a kind it cannot
+         *     be asked in), `not_host`, `wrong_phase` (a game is on).
+         */
+        post: operations["setRoomQuiz"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rooms/{code}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A racer answers the race's question `n`; the server judges it and keeps the time.
+         * @description Answers come in order. `n` at or below the racer's `answered` is taken as already
+         *     given (the state, nothing changes), so a retry is safe; `n` beyond the next one is
+         *     `bad_input`. `wrong_phase`: no race is on, it is still counting down, or it is over.
+         *     `not_in_room`: the caller is no racer of this race (joined after it started).
+         */
+        post: operations["answerRoomRace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/races/{raceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A finished race, question by question, for everyone who has its link.
+         * @description Saved when the race ends: who raced, everyone's answer to every question and its time,
+         *     and each racer's previous race at the same quiz and size, so friends can go over it
+         *     afterwards (where each went wrong, and how they are improving).
+         */
+        get: operations["getRace"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1892,6 +1977,144 @@ export interface components {
             /** @description The map's slug. */
             map: string;
             rules?: components["schemas"]["Rules"];
+            /** @description "Do‘stlar bilan" on a quiz: the room races at it from the start (P1111 3.6). */
+            quiz?: components["schemas"]["RoomQuiz"];
+        };
+        /**
+         * @description The quiz a room races at (P1111 3.6), one of `/v1/learn`'s. `size` is one of its card's
+         *     `levels` (the race asks the first `size` places, in an order the server shuffles);
+         *     `kind` is how each is asked: `find` (tap it on the map) or `name` (pick its name from a
+         *     few). A bus quiz is asked only as `name`: the server sets it.
+         */
+        RoomQuiz: {
+            /** @description The quiz's id (`QuizCard.id`). */
+            id: string;
+            size: number;
+            /** @enum {string} */
+            kind: "find" | "name";
+        };
+        RoomQuizSet: {
+            /** @description Absent to go back to streets. */
+            quiz?: components["schemas"]["RoomQuiz"];
+        };
+        RoomRaceAnswer: {
+            /**
+             * Format: uuid
+             * @description The race it answers (`RoomRace.id`); an answer to another race (a rematch started since) is `wrong_phase`.
+             */
+            race: string;
+            /** @description The question */
+            n: number;
+            /** @description The shape the racer chose: the asked item's `place`, or its `id` where it has none (for two steps, the part when that step was missed). Empty when the question's clock ran out. At most 128 characters, no control characters (`bad_input`). */
+            pick: string;
+        };
+        /**
+         * @description A race at the room's quiz (P1111 3.6): everyone gets the same `questions` in the same
+         *     order, at their own pace, each with Sinov's clock (15 s to find, 25 s to find in two
+         *     steps, 10 s to name). The server judges every answer and keeps the time on its own
+         *     clock, from the start to the racer's last answer. The race ends when every present
+         *     racer has answered everything, or by itself at its deadline; what is unanswered then
+         *     counts as wrong. Best first: more right answers, then less time. Kept through `final`
+         *     for the podium; gone once the room is back in its lobby.
+         */
+        RoomRace: {
+            /**
+             * Format: uuid
+             * @description The race's id; once it has ended it is saved, at `/v1/races/{id}`.
+             */
+            id: string;
+            /** @description The asked items' ids (`QuizItem.id`), in order. */
+            questions: string[];
+            /** @description Counting down before the first question (3 s); absent once the race is on. */
+            startsInMs?: number;
+            /** @description While the race is on, milliseconds until it ends by itself. */
+            remainingMs?: number;
+            /** @description One per racer (the players in the room when it started), best first. */
+            runs: components["schemas"]["RoomRun"][];
+        };
+        RoomRun: {
+            /** Format: uuid */
+            player: string;
+            /** @description Questions answered so far. */
+            answered: number;
+            rights: number;
+            /** @description From the race's start to the racer's last answer, by the server's clock; for a racer who had not finished when the race ended, the race's whole length. */
+            ms: number;
+            /** @description Answered every question. */
+            done: boolean;
+            /** @description The racer's answer to each question, as `RoomRaceAnswer.pick` (empty when its clock ran out). Sent on the podium (`final`) only, not while the race is on. */
+            picks?: string[];
+            /** @description How long each answer took, milliseconds, by the server's clock (from the previous answer, or the start). On the podium only, as `picks`. */
+            times?: number[];
+            previous?: components["schemas"]["RacePrevious"];
+        };
+        /** @description The racer's last earlier race at the same quiz and size, when there is one; set when the race ends. */
+        RacePrevious: {
+            rights: number;
+            ms: number;
+        };
+        /** @description The quiz a race was at, with what the game needs to name it as O‘rganish does ("Dunyo bayroqlari"). */
+        RaceQuizRef: {
+            id: string;
+            /**
+             * @description As `QuizCard.topic`; KADASTR: `mahallas` and `mavzes` exist because of decision 0023's data.
+             * @enum {string}
+             */
+            topic: "regions" | "districts" | "all-districts" | "mahallas" | "mavzes" | "countries" | "flags" | "capitals" | "buses";
+            /** @description The place whose map it plays on (`QuizCard.area`), with its own name; also its face. */
+            area: {
+                slug: string;
+                name: components["schemas"]["Text"];
+            };
+            size: number;
+            /** @enum {string} */
+            kind: "find" | "name";
+        };
+        /** @description A finished race (P1111 3.6), as saved when it ended. */
+        Race: {
+            /** Format: uuid */
+            id: string;
+            quiz: components["schemas"]["RaceQuizRef"];
+            /** @description The room's code. */
+            room: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** @description The asked items' ids, in order. */
+            questions: string[];
+            /** @description Best first (more right answers, then less time). */
+            racers: components["schemas"]["RaceRacer"][];
+        };
+        RaceRacer: {
+            player: components["schemas"]["PublicUser"];
+            /** @description The racer's place in the room's order (0 first): their colour, as the room gave it. */
+            seat: number;
+            /** @description 1 for the best; a tie (the same rights and time) shares it. */
+            place: number;
+            rights: number;
+            ms: number;
+            done: boolean;
+            /** @description One per question answered (as `RoomRun.picks`); fewer than the questions when the race ended first. */
+            picks: string[];
+            times: number[];
+            previous?: components["schemas"]["RacePrevious"];
+        };
+        RaceListItem: {
+            /** Format: uuid */
+            id: string;
+            quiz: components["schemas"]["RaceQuizRef"];
+            /** Format: date-time */
+            startedAt: string;
+            players: number;
+            /** @description The other racers, best first, at most 4 (`players` counts them all), so a row tells one race from another. */
+            others: components["schemas"]["PublicUser"][];
+            place: number;
+            rights: number;
+            ms: number;
+        };
+        RacePage: {
+            races: components["schemas"]["RaceListItem"][];
+            /** @description All the player's races. */
+            total: number;
         };
         RoomRules: {
             map: string;
@@ -1912,9 +2135,9 @@ export interface components {
             swap: number;
         };
         /**
-         * @description lobby: waiting for the host to start; playing: a round is on; result: a round's
-         *     result, the room goes on by itself (`nextMs`) or when the host says; final: the
-         *     game's table, the host starts again.
+         * @description lobby: waiting for the host to start; playing: a round is on (with a quiz, the
+         *     race is on); result: a round's result, the room goes on by itself (`nextMs`) or when
+         *     the host says (never in a race); final: the game's table, the host starts again.
          * @enum {string}
          */
         RoomPhase: "lobby" | "playing" | "result" | "final";
@@ -1959,9 +2182,13 @@ export interface components {
              *     the host holds it.
              */
             nextMs?: number;
-            /** @description The best possible total so far. */
+            /** @description The best possible total so far; in a race, the number of questions. */
             max: number;
             maxPlayers: number;
+            /** @description Set when the room races at a quiz instead of playing streets (P1111 3.6); `round` and `results` then stay empty. */
+            quiz?: components["schemas"]["RoomQuiz"];
+            /** @description The race, while it is on and on its podium (`playing`, `final`). */
+            race?: components["schemas"]["RoomRace"];
         };
         RoomPlayer: {
             /** Format: uuid */
@@ -1977,6 +2204,7 @@ export interface components {
             online: boolean;
             /** @description Left during this game; kept in its table. */
             left: boolean;
+            /** @description The game's points; in a race, the right answers. */
             total: number;
             /** @description Answered in the current round. */
             guessed: boolean;
@@ -2399,6 +2627,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GamePage"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    listMyRaces: {
+        parameters: {
+            query?: {
+                /** @description A numbered page (1 is the newest). */
+                page?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of races */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RacePage"];
                 };
             };
             401: components["responses"]["Error"];
@@ -3556,6 +3809,73 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    setRoomQuiz: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["RoomCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomQuizSet"];
+            };
+        };
+        responses: {
+            200: components["responses"]["RoomState"];
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    answerRoomRace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["RoomCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomRaceAnswer"];
+            };
+        };
+        responses: {
+            200: components["responses"]["RoomState"];
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getRace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                raceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The race */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Race"];
+                };
+            };
+            404: components["responses"]["Error"];
         };
     };
     startRoomGame: {

@@ -78,6 +78,9 @@ to keep playing, real numbers only.
   no new colours, fonts or one-off button styles. Each screen keeps its own styles in its
   component.
 - **Phones first**: every screen must work at 360–430 px wide, in light and dark theme.
+- **A room's quiz race** (decision 0035) is `src/lib/learn/QuizLobby.svelte`, `QuizRace.svelte`,
+  `QuizSession`'s race mode, `RaceEnd.svelte` (its podium) and `RaceReview.svelte` (its questions);
+  `Room.svelte` only chooses. Street screens never branch on it.
 - **Texts**: `src/lib/i18n/strings.ts` (uz, ru, en). No hard-coded player-visible strings.
 - **API types**: `src/lib/api/schema.d.ts` is generated from the contract (`npm run gen`,
   needs network). Don't edit it by hand; if the contract changed and you can't generate it,

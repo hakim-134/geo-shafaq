@@ -50,6 +50,12 @@ export function fmtDay(iso: string): string {
 	return d.getFullYear() === now.getFullYear() ? dm : `${dm}.${d.getFullYear()}`;
 }
 
+/** The time of day, on the 24-hour clock: 14:32. */
+export function fmtTime(iso: string): string {
+	const d = new Date(iso);
+	return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 /** The month and year someone joined: "oktabr 2026". Browsers have no Uzbek month names. */
 export function fmtMonth(iso: string, lang: string): string {
 	const d = new Date(iso);

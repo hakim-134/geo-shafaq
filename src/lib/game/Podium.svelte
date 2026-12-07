@@ -3,10 +3,16 @@
 	// one by one as raised tiles in bronze, silver and gold, each with a note, then confetti for
 	// everyone and this phone's own place floating above it ("Siz 2-o‘rindasiz"). Faces, names
 	// and totals stand on the tiles; everyone after third is a milk card of rows under them.
+	// A race at a quiz (P1111 3.6) gives each racer's time too: small under the right answers,
+	// every number with its sign ("✓ 5", "⏱ 0:09"; tenths where neighbours would read the same),
+	// and a place is shared only when both are equal; and, for a racer who raced this quiz before,
+	// what is better than then, small after the number it changes ("✓ 5 +1", "⏱ 0:09 −2 s").
 	import type { RoomPlayer } from '#lib/api/client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { fmtNum } from '#lib/format.js';
 	import { sfxFanfare, sfxStep } from '#lib/sfx.svelte.js';
+	import { fasterBy, raceClocks } from '#lib/learn/race-clock.js';
+	import RaceGain from '#lib/learn/RaceGain.svelte';
 	import RenameButton from './RenameButton.svelte';
 	import Confetti from './Confetti.svelte';
 
@@ -16,19 +22,34 @@
 		colorOf: (id: string) => string;
 		onrename?: () => void;
 		costOf?: (id: string) => number; // the points a player's hints took, shown under the total
+		timeOf?: (id: string) => number; // a race: the racer's time in ms
+		previousOf?: (id: string) => { rights: number; ms: number } | undefined; // a race: the racer's last one
 	}
-	let { standings, you, colorOf, onrename, costOf = () => 0 }: Props = $props();
+	let { standings, you, colorOf, onrename, costOf = () => 0, timeOf, previousOf }: Props = $props();
 
 	// when each step rises (ms): third, second, first
 	const AT = [300, 1000, 1700];
 
 	const top = $derived(standings.slice(0, 3));
 	const rest = $derived(standings.slice(3));
-	// a tie shares the place
-	const placeOf = (p: RoomPlayer) => 1 + standings.filter((x) => x.total > p.total).length;
+	// a tie shares the place (in a race, the same time too)
+	const placeOf = (p: RoomPlayer) =>
+		1 +
+		standings.filter(
+			(x) => x.total > p.total || (x.total === p.total && !!timeOf && timeOf(x.id) < timeOf(p.id))
+		).length;
 	const mine = $derived(standings.find((p) => p.id === you));
 	const myPlace = $derived(mine ? placeOf(mine) : 0);
 	const anyScore = $derived(standings.some((p) => p.total > 0));
+	// a race: each time as shown, and what each racer did better than last time
+	const clocks = $derived(
+		timeOf ? raceClocks(standings.map((p) => ({ rights: p.total, ms: timeOf(p.id) }))) : []
+	);
+	const gainOf = (p: RoomPlayer) => {
+		const prev = previousOf?.(p.id);
+		return prev ? p.total - prev.rights : 0;
+	};
+	const fasterOf = (p: RoomPlayer) => (timeOf ? fasterBy(timeOf(p.id), previousOf?.(p.id)) : 0);
 
 	const stepCount = $derived(top.length);
 	let party = $state(false);
@@ -72,7 +93,15 @@
 								row
 							/>{:else}{p.name}{/if}</span
 					>
-					<b class="d">{fmtNum(p.total)}</b>
+					<span class="total"
+						><b class="d">{timeOf ? '✓ ' : ''}{fmtNum(p.total)}</b><RaceGain
+							rights={gainOf(p)}
+							on="ground"
+						/></span
+					>
+					{#if timeOf}<span class="time"
+							>⏱ {clocks[i]}<RaceGain faster={fasterOf(p)} on="ground" /></span
+						>{/if}
 					{#if costOf(p.id)}<span class="pill">💡 −{fmtNum(costOf(p.id))}</span>{/if}
 				</span>
 				<span class="block"><span class="d">{placeOf(p)}</span></span>
@@ -82,7 +111,7 @@
 
 	{#if rest.length}
 		<ol class="rest panel-list">
-			{#each rest as p (p.id)}
+			{#each rest as p, j (p.id)}
 				<li class:me={p.id === you} class:off={p.left}>
 					<span class="pos d">{placeOf(p)}</span>
 					<span class="avatar ring" style:--ring={colorOf(p.id)} data-frame={p.frame}
@@ -96,7 +125,13 @@
 							/>{:else}{p.name}{/if}</span
 					>
 					{#if costOf(p.id)}<span class="pill">💡 −{fmtNum(costOf(p.id))}</span>{/if}
-					<b class="d">{fmtNum(p.total)}</b>
+					{#if timeOf}<span class="time">⏱ {clocks[j + 3]}<RaceGain faster={fasterOf(p)} /></span
+						>{/if}
+					<span class="total"
+						><b class="d">{timeOf ? '✓ ' : ''}{fmtNum(p.total)}</b><RaceGain
+							rights={gainOf(p)}
+						/></span
+					>
 				</li>
 			{/each}
 		</ol>
@@ -239,6 +274,24 @@
 		color: var(--on-ground);
 		text-shadow: 0 2px 0 var(--stack);
 	}
+	/* the right answers, and after them a race's "+1" (RaceGain) */
+	.total {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 5px;
+	}
+	/* a race's time, small under the right answers, and after it a race's "−2 s" */
+	.time {
+		display: inline-flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		align-items: baseline;
+		gap: 0 5px;
+		color: var(--on-ground-2);
+		font-size: 13px;
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+	}
 	/* the steps: raised tiles of gold, silver and bronze, a light line on top, a lip under,
 	   the place's number leaning in the tile's own dark */
 	.block {
@@ -336,6 +389,9 @@
 	.rest b {
 		font-size: 17px;
 		color: var(--ink);
+	}
+	.rest .time {
+		color: var(--ink-3);
 	}
 	/* a laptop: a little bigger, still short enough for the streets to show under it */
 	@media (min-width: 761px) {

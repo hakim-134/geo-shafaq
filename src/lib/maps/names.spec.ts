@@ -121,3 +121,36 @@ it('gives fixed anchors first choice, then fits around occupied boxes and holes'
 		{ ...big, x: 114 }
 	]);
 });
+
+it('keeps the home name over a small outline and reserves room around it at every scale', () => {
+	const home: MapName = {
+		slug: 'country-uz',
+		name: 'O‘zbekiston',
+		outside: true,
+		x: 50,
+		y: 40,
+		w: 64,
+		h: 14,
+		minZoom: 1,
+		main: { x: 45, y: 35, w: 10, h: 10 },
+		rings: [rectangle(45, 35, 10, 10)]
+	};
+	const neighbor = {
+		...home,
+		slug: 'neighbor',
+		outside: false,
+		x: 74,
+		w: 16,
+		main: { x: 66, y: 33, w: 16, h: 14 },
+		rings: [rectangle(66, 33, 16, 14)]
+	};
+	const labels = [home, neighbor];
+	const at = { x: 0, y: 0, k: 1 };
+	expect(visibleNames(labels, at, 1, 120, 100, [])).toEqual([home]);
+	expect(visibleNames(labels, { ...at, k: 4 }, 1, 400, 300, [])).toEqual(labels);
+	// A control over the outline pushes the label just beside it.
+	expect(visibleNames([home], at, 1, 120, 100, [{ x: 45, y: 30, w: 10, h: 20 }])).toEqual([
+		{ ...home, y: 23 }
+	]);
+	expect(visibleNames([home], { ...at, x: -100 }, 1, 120, 100, [])).toEqual([]);
+});

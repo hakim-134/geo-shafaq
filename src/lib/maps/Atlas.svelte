@@ -29,6 +29,7 @@
 		asked = '',
 		selected = '',
 		wrong = '',
+		wrongs = [], // more misses, red as `wrong` and all in view with it: a race's review
 		correct = '',
 		right = '',
 		focusCorrection = true,
@@ -38,10 +39,13 @@
 		shine = false,
 		reset = 0,
 		headroom = 0, // KADASTR: measured question and credit.
+		pill = true, // a question's pill over the map; without one (a race's review) no room for it
+		zoomKey = true, // the "−" key back to the whole place; a race's small review map has none
 		foot = 54,
 		names = false, // a bus quiz names the districts where they fit: there they are not the answer
 		routes = [], // Tashkent's buses over the city (the tab, a learned set): taps pass through
 		goldRoutes = [], // of them, the ones the player knows
+		reviewRoutes, // a race review: the wrongly picked buses, compared with the asked route
 		route, // the asked bus: one bold line, the city and all of it in view
 		stops = false // after the answer: its stops named, the camera on the route
 	}: {
@@ -59,6 +63,7 @@
 		asked?: string;
 		selected?: string;
 		wrong?: string;
+		wrongs?: string[];
 		correct?: string;
 		right?: string;
 		focusCorrection?: boolean;
@@ -68,10 +73,13 @@
 		shine?: boolean;
 		reset?: number;
 		headroom?: number; // KADASTR: keep the drawing clear of the whole quiz header.
+		pill?: boolean;
+		zoomKey?: boolean;
 		foot?: number;
 		names?: boolean;
 		routes?: BusRoute[];
 		goldRoutes?: string[];
+		reviewRoutes?: BusRoute[];
 		route?: BusRoute;
 		stops?: boolean;
 	} = $props();
@@ -79,7 +87,8 @@
 	type Point = { x: number; y: number };
 	const uid = $props.id();
 	const TOP = 68; // the pill over a quiz map
-	const head = $derived(Math.max(headroom, TOP + (area.credit ? 18 : 0))); // KADASTR: the source under the pill.
+	const head = $derived(pill ? Math.max(headroom, TOP + (area.credit ? 18 : 0)) : 12); // KADASTR: the source under the pill.
+	const misses = $derived(wrong ? [wrong, ...wrongs] : wrongs);
 	let fitWidth = $state(0),
 		width = $state(0),
 		height = $state(0);
@@ -138,14 +147,11 @@
 		};
 	}
 	// the asked bus: the city and the whole route, even where it leaves the city
-	const routeBox = $derived(
-		route && {
-			...onMap(route.box),
-			w: route.box.w * sx,
-			h: route.box.h * sy
-		}
+	const lineBox = (r: BusRoute) => ({ ...onMap(r.box), w: r.box.w * sx, h: r.box.h * sy });
+	const routeBox = $derived(route && lineBox(route));
+	const held = $derived(
+		routeBox ? union([box, routeBox, ...(reviewRoutes ?? []).map(lineBox)]) : box
 	);
-	const held = $derived(routeBox ? union([box, routeBox]) : box);
 	const home = $derived.by(() => {
 		const top = browse ? 12 : head,
 			bottom = browse ? 12 + (area.credit ? 18 : 0) : foot; // KADASTR: the source on Learn.
@@ -224,10 +230,11 @@
 					svg.animate([{ opacity: 0 }, { opacity: 1 }], 200);
 			});
 	});
+	// a map that opens on a correction (a race's review) waits for its size: its home first
 	$effect(() => {
 		const tile = correct && tiles.find((s) => s.slug === correct);
-		const missed = wrong && tiles.find((s) => s.slug === wrong);
-		if (tile)
+		const missed = tiles.filter((s) => misses.includes(s.slug));
+		if (tile && fitWidth && width && height)
 			untrack(() => {
 				if (!focusCorrection) {
 					move(home, true);
@@ -238,8 +245,8 @@
 					const r = onScreen(t.main);
 					return r.x >= 12 && r.x + r.w <= width - 12 && r.y >= head && r.y + r.h <= height - foot;
 				};
-				if (shown(tile) && (!missed || shown(missed)) && tile.span * camera.k >= 48) return;
-				const both = union([tile.main, ...(missed ? [missed.main] : [])]);
+				if (shown(tile) && missed.every(shown) && tile.span * camera.k >= 48) return;
+				const both = union([tile.main, ...missed.map((m) => m.main)]);
 				const fit = Math.min(
 					(width - 56) / Math.max(both.w, 0.01),
 					(height - foot - head - 56) / Math.max(both.h, 0.01)
@@ -281,7 +288,7 @@
 	}
 	const interactive = $derived(Boolean(onpick || onnavigate));
 	const marks = $derived(
-		[asked, selected, wrong, correct, right, ...Object.keys(lines)].filter(Boolean)
+		[asked, selected, ...misses, correct, right, ...Object.keys(lines)].filter(Boolean)
 	);
 
 	// Measure once per map, font and size. Keep the rings for fitting names in a cropped view.
@@ -319,6 +326,21 @@
 					h: Math.min(main.y + main.h, box.y + box.h) - y
 				};
 			}
+			if (homeMark && tile.slug === HOME) {
+				fitted.unshift({
+					x: tile.x,
+					y: tile.y,
+					minZoom: 1,
+					outside: true,
+					name,
+					slug: tile.slug,
+					rings,
+					main,
+					w,
+					h
+				});
+				continue;
+			}
 			// Tiny holes in the world's mainland leave narrow rows for names on a phone.
 			const fit = fitName(rings, main, tile, w, h, home.k, maxZoom, compactWorld ? 0.25 : 5);
 			if (fit) fitted.push({ ...fit, name, slug: tile.slug, rings, main, w, h });
@@ -342,14 +364,13 @@
 	// The asked bus's line on screen at rest (the districts' names keep clear of it); after the
 	// answer, its stops and where their names go: the ends always, a middle stop only with its
 	// name (one with no room loses its dot too).
-	const line = $derived(
-		route && still
-			? points(route.d).map(([x, y]) => {
-					const p = onMap({ x, y });
-					return { x: p.x * still.k + still.x, y: p.y * still.k + still.y };
-				})
-			: []
-	);
+	function lineAt(route: BusRoute, at: Camera) {
+		return points(route.d).map(([x, y]) => {
+			const p = onMap({ x, y });
+			return { x: p.x * at.k + at.x, y: p.y * at.k + at.y };
+		});
+	}
+	const line = $derived(route && still ? lineAt(route, still) : []);
 	const STOP = 6; // a middle stop's dot; an end's is bigger
 	const stopSize = $derived(wide ? 15 : 12); // an end's name is a pixel bigger
 	const stopNames = $derived.by(() => {
@@ -388,6 +409,8 @@
 		if (!browse)
 			rects.push({ x: 0, y: 0, w: width, h: head }, { x: 0, y: height - foot, w: width, h: foot });
 		rects.push(...alongLine(line));
+		if (still && reviewRoutes)
+			for (const r of reviewRoutes) rects.push(...alongLine(lineAt(r, still)));
 		if (back) rects.push({ x: inset + 6, y: 6, w: 52, h: 52 });
 		if (still && isZoomed(still)) rects.push({ x: width - inset - 56, y: 12, w: 44, h: 44 });
 		if (area.credit)
@@ -448,6 +471,24 @@
 		return { names, preferBelow: false };
 	});
 	const bubble = $derived(captionAt(camera, layout.preferBelow));
+	// Between resting layouts keep existing anchors. Only home needs a new position as
+	// the player pans or pinches; fitting every coastline on animation frames stalls a phone.
+	const shownNames = $derived.by(() => {
+		if (!homeMark || camera === still || !labels[0]?.outside) return layout.names;
+		const fixed = [labels[0], ...layout.names.filter((n) => !n.outside)];
+		const blocked = bubble
+			? [
+					...obstacles,
+					{
+						x: bubble.x - captionWidth / 2,
+						y: bubble.y - captionHeight / 2,
+						w: captionWidth,
+						h: captionHeight
+					}
+				]
+			: obstacles;
+		return visibleNames(fixed, camera, home.k, width, height, blocked, false);
+	});
 
 	// a tap where several small shapes lie under the finger picks nothing: the map glides in
 	// round that spot first, and the next tap picks
@@ -740,7 +781,7 @@
 								class:outlined={!!lines[s.slug]}
 								class:asked={s.slug === asked}
 								class:selected={s.slug === selected}
-								class:wrong={s.slug === wrong}
+								class:wrong={misses.includes(s.slug)}
 								class:correct={s.slug === correct || s.slug === right}
 								role={interactive ? 'button' : 'img'}
 								tabindex={interactive ? 0 : undefined}
@@ -758,7 +799,7 @@
 								class:outlined={!!lines[s.slug]}
 								class:asked={s.slug === asked}
 								class:selected={s.slug === selected}
-								class:wrong={s.slug === wrong}
+								class:wrong={misses.includes(s.slug)}
 								class:correct={s.slug === correct || s.slug === right}
 							/>{/each}
 						{#if shine}<g class="shine" clip-path="url(#{uid}-land)" aria-hidden="true"
@@ -784,7 +825,12 @@
 							/>{/each}{#each routes.filter((r) => goldRoutes.includes(r.slug)) as r (r.slug)}<path
 								class="gold"
 								d={r.d}
-							/>{/each}{#if route}<path class="halo" d={route.d} /><path
+							/>{/each}{#each reviewRoutes ?? [] as r (r.slug)}
+							<path class="missed-route" d={r.d} />
+						{/each}{#if route && reviewRoutes}
+							<path class="edge asked" d={route.d} />
+							<path class="right-route" d={route.d} />
+						{:else if route}<path class="halo" d={route.d} /><path
 								class="edge asked"
 								d={route.d}
 							/><path class="gold asked" d={route.d} />{/if}</g
@@ -810,17 +856,17 @@
 					style:--fill={fill(tile.slug)}
 					class:asked={tile.slug === asked}
 					class:selected={tile.slug === selected}
-					class:wrong={tile.slug === wrong}
+					class:wrong={misses.includes(tile.slug)}
 					class:correct={tile.slug === correct || tile.slug === right}
 				/>
 			{/each}
 		</svg>
 		{#if named}
 			<svg class="names" class:quiet={!browse} aria-hidden="true" style:--name-size="{fontSize}px">
-				{#each layout.names as l (l.slug)}
+				{#each shownNames as l (l.slug)}
 					{@const p = screen(l)}
 					<text
-						transition:fade={{ duration: prefersReducedMotion.current ? 0 : 150 }}
+						transition:fade={{ duration: homeMark || prefersReducedMotion.current ? 0 : 150 }}
 						x={p.x}
 						y={p.y}>{l.name}</text
 					>
@@ -864,7 +910,7 @@
 				/>{#if upFromRoot}<small>{t('asia')}</small>{:else if continent}<small>{t('world')}</small
 					>{/if}</button
 			>{/if}
-		{#if zoomed}<button
+		{#if zoomed && zoomKey}<button
 				class="cap zoom"
 				class:browse
 				aria-label={t('zoomOut')}
@@ -1054,6 +1100,14 @@
 	}
 	.routes .edge.asked {
 		stroke-width: 7.5;
+	}
+	.routes .missed-route {
+		stroke: var(--red);
+		stroke-width: 9;
+	}
+	.routes .right-route {
+		stroke: var(--key-hi);
+		stroke-width: 4.5;
 	}
 	.routes .gold.asked {
 		stroke-width: 4.5;

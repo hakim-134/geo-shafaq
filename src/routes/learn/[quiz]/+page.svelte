@@ -2,32 +2,23 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { t } from '#lib/i18n/index.svelte.js';
-	import { getQuiz } from '#lib/learn/save.js';
-	import { cadastreTopic, loadArea } from '#lib/maps/area.js';
-	import { busMap } from '#lib/maps/buses.js';
+	import { loadQuiz } from '#lib/learn/load.js';
 	import QuizSession from '#lib/learn/QuizSession.svelte';
 	import type { Mode } from '#lib/learn/engine.js';
 	let run = $state(0);
 	const slug = $derived(page.params.quiz!);
 	const mode = $derived(page.url.searchParams.get('mode') === 'test' ? 'test' : 'learn');
 	const kind = $derived(page.url.searchParams.get('kind') === 'name' ? 'name' : 'find');
-	async function load(slug: string) {
-		const quiz = await getQuiz(slug);
-		const buses = quiz.card.topic === 'buses';
-		// KADASTR: each district quiz uses its topic’s drawing.
-		const [base, lines] = await Promise.all([
-			loadArea(quiz.card.area, false, cadastreTopic(quiz.card.topic)),
-			buses ? busMap(quiz.card.area) : undefined
-		]);
-		return { quiz, base, buses: lines };
-	}
 	const request = $derived.by(() => {
 		void run;
 		void page.url.search;
-		return load(slug);
+		return loadQuiz(slug);
 	});
-	function restart(nextMode: Mode, size: number) {
-		const url = `/learn/${slug}?mode=${nextMode}&kind=${kind}&size=${size}`;
+	function restart(nextMode: Mode, size: number, replay = false) {
+		const query = new URLSearchParams({ mode: nextMode, kind, size: String(size) });
+		const items = page.url.searchParams.get('items');
+		if (items && replay) query.set('items', items);
+		const url = `/learn/${slug}?${query}`;
 		if (url === page.url.pathname + page.url.search) run++;
 		else void goto(url, { replace: true });
 	}
@@ -45,6 +36,7 @@
 			kind={data.buses ? 'name' : kind}
 			{mode}
 			size={Number(page.url.searchParams.get('size'))}
+			only={page.url.searchParams.get('items')?.split(',')}
 			onrestart={restart}
 		/>
 	{:catch}<div class="opening">

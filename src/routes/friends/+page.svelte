@@ -1,10 +1,11 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import GameBar from '#lib/components/GameBar.svelte';
 	import RoomPlate from '#lib/components/RoomPlate.svelte';
 	import Sheet from '#lib/components/Sheet.svelte';
 	import { ApiError } from '#lib/api/client.js';
-	import { openFriendsRoom, takeFriendsMap } from '#lib/friends-room.js';
+	import { openFriendsRoom, quizFromUrl, takeFriendsMap } from '#lib/friends-room.js';
 	import { t, type Key } from '#lib/i18n/index.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 
@@ -20,13 +21,14 @@
 	let attempt = $state(0);
 	let codeOpen = $state(false);
 	const map = takeFriendsMap();
+	const quiz = quizFromUrl(page.url.searchParams); // "Do‘stlar bilan" from O‘rganish
 
 	$effect(() => {
 		void attempt;
 		void session.version;
 		let active = true;
 		error = undefined;
-		openFriendsRoom(map)
+		openFriendsRoom(map, quiz)
 			.then((code) => {
 				if (active) return goto('/room/' + code, { replaceState: true });
 			})

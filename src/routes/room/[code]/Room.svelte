@@ -40,6 +40,12 @@
 	import NextRing from '#lib/game/NextRing.svelte';
 	import { extras } from '#lib/game/summary.js';
 	import RulesFacts from '#lib/game/RulesFacts.svelte';
+	import QuizLobby from '#lib/learn/QuizLobby.svelte';
+	import QuizRace from '#lib/learn/QuizRace.svelte';
+	import RaceEnd from '#lib/learn/RaceEnd.svelte';
+	import RoomEndLayout from '#lib/game/RoomEndLayout.svelte';
+	import { roomQuizLoader, type QuizData } from '#lib/learn/load.js';
+	import { quizName } from '#lib/learn/name.js';
 	import ShareSheet from '#lib/components/ShareSheet.svelte';
 	import {
 		roundMark,
@@ -70,6 +76,8 @@
 	const st = $derived<RoomState | null>(link?.state ?? null);
 	const code = $derived(st?.code ?? roomCode);
 	const players = $derived(st?.players ?? []);
+	// a race needs a friend in (P1111 3.6): alone, the host's start key is dimmed and inert
+	const raceAlone = $derived(!!st?.quiz && players.filter((p) => !p.left).length < 2);
 	const me = $derived(players.find((p) => p.id === st?.you));
 	const isHost = $derived(!!st && st.joined && st.host === st.you);
 	const colorOf = (id: string) => playerColor(players.findIndex((p) => p.id === id));
@@ -89,9 +97,13 @@
 		};
 	});
 
+	// the lobby keeps the tab bar; the Do‘stlar badge counts this room's players as they come
 	$effect(() => {
 		if (st?.phase !== 'lobby' || link?.gone) return;
-		setRoomLobby(roomCode);
+		setRoomLobby({
+			code: roomCode,
+			players: st.joined ? players.filter((p) => !p.left).length : undefined
+		});
 		return () => setRoomLobby(null);
 	});
 
@@ -389,10 +401,39 @@
 		})
 	);
 
+	// ---------- a race at a quiz (P1111 3.6) ----------
+	// A single load feeds the lobby's map and invite, then the race.
+	const loadRoomQuiz = roomQuizLoader();
+	const quizId = $derived(st?.phase === 'final' ? undefined : st?.quiz?.id);
+	let quizLoaded = $state.raw<QuizData>();
+	let quizFailed = $state(false);
+	let quizTry = $state(0);
+	$effect(() => {
+		const id = quizId;
+		void quizTry;
+		quizFailed = false;
+		if (!id) return;
+		let live = true;
+		loadRoomQuiz(id).then(
+			(data) => {
+				if (live) quizLoaded = data;
+			},
+			() => {
+				if (live) quizFailed = true;
+			}
+		);
+		return () => {
+			live = false;
+		};
+	});
+	const quizData = $derived(quizLoaded?.quiz.card.id === quizId ? quizLoaded : undefined);
+	const quizTitle = $derived(quizData ? quizName(quizData.quiz.card, quizData.base) : '');
+
 	// ---------- the host ----------
 	let busy = $state(false);
+	let changingQuiz = $state(false);
 	async function hostAct(path: '/v1/rooms/{code}/start' | '/v1/rooms/{code}/next', finish = false) {
-		if (!link || busy || changingMap) return;
+		if (!link || busy || changingMap || changingQuiz) return;
 		busy = true;
 		try {
 			if (path === '/v1/rooms/{code}/start')
@@ -533,16 +574,21 @@
 	let codeOpen = $state(false);
 	let qrOpen = $state(false);
 	const qr = $derived(renderSVG(roomUrl, { border: 1, blackColor: '#06282f', whiteColor: '#fff' }));
-	const inviteText = $derived(st ? t('invite', { map: tx(st.map.name), code }) : '');
+	const inviteText = (title: string) =>
+		!st
+			? ''
+			: st.quiz
+				? t('raceInvite', { quiz: title, code })
+				: t('invite', { map: tx(st.map.name), code });
 	// the phone's share sheet where there is one (https); our own sheet (copy, Telegram) anywhere else
 	let sharing = $state<{ share: Share; title: string } | null>(null);
 	let copied = $state(false);
 	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-	async function invite() {
-		const share = { url: roomUrl, text: inviteText };
+	async function invite(title = quizTitle) {
+		const share = { url: roomUrl, text: inviteText(title) };
 		if (phone) {
 			if (!(await nativeShare(share))) sharing = { share, title: t('inviteTitle') };
-		} else if (await copyText(`${inviteText}\n${roomUrl}`)) {
+		} else if (await copyText(`${share.text}\n${roomUrl}`)) {
 			copied = true;
 			clearTimeout(copiedTimer);
 			copiedTimer = setTimeout(() => (copied = false), 2500);
@@ -710,7 +756,7 @@
 					{/each}
 					{#if players.length < st.maxPlayers}
 						<li class="slot">
-							<button class="player" onclick={invite} aria-label={t('inviteTitle')}>
+							<button class="player" onclick={() => invite()} aria-label={t('inviteTitle')}>
 								<span class="avatar empty">{@render inviteIcon()}</span>
 							</button>
 						</li>
@@ -718,29 +764,43 @@
 				</ul>
 			</section>
 
-			<Picker
-				current={st.map}
-				onchange={setMap}
-				readonly={!isHost}
-				busy={busy || settingsOpen}
-				bind:changing={changingMap}
-				defaultPick={!picked && st.map.slug === 'tashkent-streets'}
-				shared
-			/>
-
-			{#snippet facts()}<RulesFacts choice={choiceFrom(st.rules, st.map.slug)} />{/snippet}
-			{#if isHost}
-				<button
-					class="rules"
-					onclick={openSettings}
-					disabled={busy || changingMap}
-					aria-label={t('changeRules')}
-				>
-					{@render facts()}
-					<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-				</button>
+			{#if st.quiz}
+				<!-- "Do‘stlar bilan" (P1111 3.6): the quiz's map and card where the picker and the rules are -->
+				<QuizLobby
+					{busy}
+					bind:changing={changingQuiz}
+					link={link!}
+					data={quizData}
+					failed={quizFailed}
+					onretry={() => quizTry++}
+					name={quizTitle}
+					host={isHost}
+				/>
 			{:else}
-				<div class="rules">{@render facts()}</div>
+				<Picker
+					current={st.map}
+					onchange={setMap}
+					readonly={!isHost}
+					busy={busy || settingsOpen}
+					bind:changing={changingMap}
+					defaultPick={!picked && st.map.slug === 'tashkent-streets'}
+					shared
+				/>
+
+				{#snippet facts()}<RulesFacts choice={choiceFrom(st.rules, st.map.slug)} />{/snippet}
+				{#if isHost}
+					<button
+						class="rules"
+						onclick={openSettings}
+						disabled={busy || changingMap}
+						aria-label={t('changeRules')}
+					>
+						{@render facts()}
+						<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+					</button>
+				{:else}
+					<div class="rules">{@render facts()}</div>
+				{/if}
 			{/if}
 
 			<section class="invite">
@@ -748,7 +808,7 @@
 					class="btn invite-btn"
 					class:btn-sky={isHost && players.length < 2}
 					class:btn-chip={!isHost || players.length > 1}
-					onclick={invite}
+					onclick={() => invite()}
 				>
 					{#if copied}
 						<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"
@@ -784,12 +844,13 @@
 				{#if !st.joined}
 					<p class="wait"><span class="spinner"></span>{t('connecting')}</p>
 				{:else if isHost}
+					<!-- a race needs a friend in: alone, its key is dimmed -->
 					<button
 						class="btn btn-play"
 						class:btn-primary={players.length > 1}
 						class:btn-chip={players.length < 2}
 						onclick={() => hostAct('/v1/rooms/{code}/start')}
-						disabled={busy || changingMap}
+						disabled={busy || changingMap || changingQuiz || raceAlone}
 					>
 						<span class="lbl">{busy ? t('starting') : t('start')}</span>
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" /></svg>
@@ -808,6 +869,33 @@
 			</div>
 		</main>
 	</div>
+{:else if st.quiz && st.race && st.phase === 'playing'}
+	{#key st.race.id}
+		<QuizRace
+			link={link!}
+			data={quizData}
+			failed={quizFailed}
+			onretry={() => quizTry++}
+			{colorOf}
+			onmenu={() => (moreOpen = true)}
+		/>
+	{/key}
+{:else if st.quiz && st.race && st.phase === 'final'}
+	{#key st.race.id}
+		<RaceEnd
+			link={link!}
+			loadQuiz={loadRoomQuiz}
+			{colorOf}
+			onrename={me?.guest ? startNaming : undefined}
+			{endActions}
+			{roomMenu}
+			{inviteIcon}
+			{copied}
+			oninvite={invite}
+			bind:busy
+			onerror={(e) => showToast(t(errorKey(e)))}
+		/>
+	{/key}
 {:else}
 	<div class="game">
 		<RoundView
@@ -981,10 +1069,8 @@
 		{/if}
 
 		{#if st.phase === 'final'}
-			<!-- the end is a stage on the turquoise ground: the podium, this game's streets on a
-			     milk card, the map with every round's badge; on a laptop the map stands beside them -->
-			<div class="end">
-				<div class="end-body">
+			<RoomEndLayout>
+				{#snippet body()}
 					<MapPicks map={st.map} />
 					<Podium
 						{standings}
@@ -993,36 +1079,15 @@
 						costOf={hintCostOf}
 						onrename={me?.guest ? startNaming : undefined}
 					/>
-					<!-- after the podium has risen -->
 					<EndStreets rounds={endRounds} bind:pick={finalPick} delay={2300} />
-				</div>
-				<div class="end-map">
-					<ResultMap bbox={st.map.bbox as BBox} layer={savedLayer()} pairs={finalPairs} />
-				</div>
-				<div class="end-actions">
-					{#if isHost}
-						<button
-							class="btn btn-primary again"
-							onclick={() => hostAct('/v1/rooms/{code}/start')}
-							disabled={busy}
-						>
-							<svg viewBox="0 0 24 24"
-								><path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3L3.5 8.3M3.5 3.5v4.8h4.8" /></svg
-							>
-							<span class="lbl">{busy ? t('starting') : t('playAgain')}</span>
-						</button>
-					{:else}
-						<p class="wait end-wait">
-							{#if hostP}<span
-									class="avatar host-face"
-									style:--ring={colorOf(hostP.id)}
-									data-frame={hostP.frame}
-									><em class="pc"></em>{hostP.avatar}<i aria-hidden="true">👑</i></span
-								>{/if}
-							{t('waitHostAgain')}
-						</p>
-					{/if}
-					<div class="row">
+				{/snippet}
+				{#snippet side()}<ResultMap
+						bbox={st.map.bbox as BBox}
+						layer={savedLayer()}
+						pairs={finalPairs}
+					/>{/snippet}
+				{#snippet actions()}
+					{#snippet shareKey()}
 						{#if st.yourGame}
 							<button class="btn btn-chip share-btn" disabled={inviting} onclick={shareResults}>
 								<svg viewBox="0 0 24 24"
@@ -1033,23 +1098,10 @@
 								{t('challengeFriend')}
 							</button>
 						{/if}
-						<button
-							class="btn btn-chip more-btn"
-							onclick={() => (moreOpen = true)}
-							aria-label={t('more')}
-							title={t('more')}
-						>
-							<svg viewBox="0 0 24 24"
-								><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle
-									cx="19"
-									cy="12"
-									r="1.4"
-								/></svg
-							>
-						</button>
-					</div>
-				</div>
-			</div>
+					{/snippet}
+					{@render endActions(shareKey)}
+				{/snippet}
+			</RoomEndLayout>
 		{/if}
 	</div>
 {/if}
@@ -1089,48 +1141,54 @@
 		/>{/if}
 </Sheet>
 
-<!-- the rest of the end, under ⋯: rows like a menu's, the way out last and red -->
-<Sheet open={moreOpen} onclose={() => (moreOpen = false)} title={t('menu')}>
-	<div class="menu-list">
-		{#if isHost}
-			<button
-				onclick={() => {
-					moreOpen = false;
-					openSettings();
-				}}
-			>
-				<span class="tile" aria-hidden="true"
+{#snippet roomMenu(items?: Snippet<[() => void]>)}
+	<!-- the rest of the end, under ⋯: rows like a menu's, the way out last and red -->
+	<Sheet open={moreOpen} onclose={() => (moreOpen = false)} title={t('menu')}>
+		<div class="menu-list">
+			{#if isHost && !st?.quiz}
+				<button
+					onclick={() => {
+						moreOpen = false;
+						openSettings();
+					}}
+				>
+					<span class="tile" aria-hidden="true"
+						><svg viewBox="0 0 24 24"
+							><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle
+								cx="10"
+								cy="17"
+								r="2"
+							/></svg
+						></span
+					>
+					{t('changeRules')}
+				</button>
+			{/if}
+			{@render items?.(() => (moreOpen = false))}
+			{#if st?.yourGame}
+				<a href={`/game/${st.yourGame}`}>
+					<span class="tile gold" aria-hidden="true"
+						><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7" /></svg></span
+					>
+					{t('myGame')}
+				</a>
+			{/if}
+			<button class="out" onclick={leave}>
+				<span class="tile red" aria-hidden="true"
 					><svg viewBox="0 0 24 24"
-						><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle
-							cx="10"
-							cy="17"
-							r="2"
+						><path
+							d="M14 4.5h4a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5h-4M10 8l-4 4 4 4M6 12h9"
 						/></svg
 					></span
 				>
-				{t('changeRules')}
+				{t('leave')}
 			</button>
-		{/if}
-		{#if st?.yourGame}
-			<a href={`/game/${st.yourGame}`}>
-				<span class="tile gold" aria-hidden="true"
-					><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7" /></svg></span
-				>
-				{t('myGame')}
-			</a>
-		{/if}
-		<button class="out" onclick={leave}>
-			<span class="tile red" aria-hidden="true"
-				><svg viewBox="0 0 24 24"
-					><path
-						d="M14 4.5h4a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5h-4M10 8l-4 4 4 4M6 12h9"
-					/></svg
-				></span
-			>
-			{t('leave')}
-		</button>
-	</div>
-</Sheet>
+		</div>
+	</Sheet>
+{/snippet}
+{#if !(st?.phase === 'final' && st.race && st.quiz)}
+	{@render roomMenu()}
+{/if}
 
 <Sheet open={!!target} onclose={() => (target = null)} title={target?.name}>
 	<div class="sheet-body">
@@ -1153,6 +1211,52 @@
 		>
 	</form>
 </Sheet>
+
+{#snippet endActions(shareKey: Snippet)}
+	<div class="end-actions">
+		{#if isHost}
+			<button
+				class="btn again"
+				class:btn-primary={!raceAlone}
+				class:btn-chip={raceAlone}
+				onclick={() => hostAct('/v1/rooms/{code}/start')}
+				disabled={busy || raceAlone}
+			>
+				<svg viewBox="0 0 24 24"
+					><path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3L3.5 8.3M3.5 3.5v4.8h4.8" /></svg
+				>
+				<span class="lbl">{busy ? t('starting') : t('playAgain')}</span>
+			</button>
+		{:else}
+			<p class="wait end-wait">
+				{#if hostP}<span
+						class="avatar host-face"
+						style:--ring={colorOf(hostP.id)}
+						data-frame={hostP.frame}
+						><em class="pc"></em>{hostP.avatar}<i aria-hidden="true">👑</i></span
+					>{/if}
+				{t('waitHostAgain')}
+			</p>
+		{/if}
+		<div class="row">
+			{@render shareKey()}
+			<button
+				class="btn btn-chip more-btn"
+				onclick={() => (moreOpen = true)}
+				aria-label={t('more')}
+				title={t('more')}
+			>
+				<svg viewBox="0 0 24 24"
+					><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle
+						cx="19"
+						cy="12"
+						r="1.4"
+					/></svg
+				>
+			</button>
+		</div>
+	</div>
+{/snippet}
 
 {#snippet inviteIcon()}
 	<svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
@@ -1181,6 +1285,18 @@
 	}
 	.lobby > :global(.picker-map) {
 		grid-area: map;
+	}
+	/* with a quiz: its map where the picker's is, its card where the places are, the host's way
+	   back to streets where the rules are */
+	.lobby > :global(.quiz-map) {
+		grid-area: map;
+	}
+	.lobby > :global(.quiz-card),
+	.lobby > :global(.quiz-facts) {
+		grid-area: place;
+	}
+	.lobby > :global(.quiz-streets) {
+		grid-area: rules;
 	}
 	.players {
 		grid-area: players;
@@ -1637,50 +1753,6 @@
 	.result-picks {
 		margin-bottom: 10px;
 	}
-	.end {
-		position: fixed;
-		inset: 0;
-		z-index: 2000;
-		background:
-			radial-gradient(120% 60% at 50% 18%, var(--ground-glow), transparent 60%),
-			linear-gradient(180deg, var(--ground-top), var(--ground-bot));
-		color: var(--on-ground);
-		display: grid;
-		grid-template-columns: minmax(0, 540px) minmax(0, 1fr);
-		grid-template-rows: minmax(0, 1fr) auto;
-		grid-template-areas: 'body map' 'actions map';
-		column-gap: 28px;
-		padding: 0 24px 0 32px;
-	}
-	/* a long game's streets scroll under the keys: the column's foot fades, so a row cut in
-	   half reads as "more below" */
-	.end-body {
-		grid-area: body;
-		min-height: 0;
-		overflow-y: auto;
-		display: flex;
-		flex-direction: column;
-		gap: 22px;
-		padding: 26px 6px 22px;
-		-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
-		mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
-	}
-	.end-map {
-		grid-area: map;
-		position: relative;
-		min-height: 0;
-		margin: 24px 0;
-		border-radius: var(--r);
-		overflow: hidden;
-		background: var(--tile-b);
-		box-shadow:
-			0 4px 0 var(--stack),
-			0 18px 36px var(--shade);
-	}
-	.end-map > :global(div:first-child) {
-		position: absolute;
-		inset: 0;
-	}
 	.end-actions {
 		grid-area: actions;
 		display: flex;
@@ -1688,14 +1760,14 @@
 		gap: 8px;
 		padding: 6px 6px max(20px, env(safe-area-inset-bottom));
 	}
-	.end-actions .btn {
+	.end-actions :global(.btn) {
 		width: 100%;
 	}
 	.end-actions .row {
 		display: flex;
 		gap: 10px;
 	}
-	.end-actions .row .btn {
+	.end-actions .row :global(.btn) {
 		flex: 1;
 		min-width: 0;
 		height: 52px;
@@ -1745,7 +1817,7 @@
 		flex-direction: column;
 		margin: 0 -8px;
 	}
-	.menu-list > * {
+	.menu-list > :global(*) {
 		display: flex;
 		align-items: center;
 		gap: 14px;
@@ -1762,19 +1834,19 @@
 			background 0.15s,
 			transform 0.1s var(--out);
 	}
-	.menu-list > * + * {
+	.menu-list > :global(*) + :global(*) {
 		border-top: 1px solid var(--panel-line);
 	}
-	.menu-list > :hover {
+	.menu-list > :global(:hover) {
 		background: var(--panel-2);
 	}
-	.menu-list > :active {
+	.menu-list > :global(:active) {
 		transform: scale(0.98);
 	}
 	.menu-list .out {
 		color: var(--red);
 	}
-	.menu-list .tile {
+	.menu-list :global(.tile) {
 		--c: #0f9aa8;
 		width: 42px;
 		height: 42px;
@@ -1800,7 +1872,7 @@
 	.menu-list .tile.red {
 		--c: var(--red);
 	}
-	.menu-list .tile svg {
+	.menu-list :global(.tile svg) {
 		width: 22px;
 		height: 22px;
 		fill: none;
@@ -1898,32 +1970,6 @@
 	}
 
 	@media (max-width: 760px) {
-		/* the end: one page that scrolls, the keys held at the bottom */
-		.end {
-			display: flex;
-			flex-direction: column;
-			overflow-y: auto;
-			padding: 0;
-		}
-		/* at rest the first screen is the podium and the list: however short the list, the
-		   map begins under the keys' ground (their block is about 165 px tall), so no edge of it
-		   floats over the keys; it shows when scrolled to */
-		.end-body {
-			flex: none;
-			min-height: calc(100vh - 160px);
-			min-height: calc(100dvh - 160px);
-			overflow: visible;
-			padding: 26px 16px 8px;
-			gap: 24px;
-			-webkit-mask-image: none;
-			mask-image: none;
-		}
-		.end-map {
-			flex: none;
-			height: 52vh;
-			height: 52dvh;
-			margin: 18px 16px 4px;
-		}
 		/* the keys stand on the ground itself from 24 px above the green key down (a short fade
 		   over it), so the map under the list never peeks out behind them: it shows only when
 		   scrolled to */

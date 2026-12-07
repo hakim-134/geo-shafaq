@@ -2125,6 +2125,425 @@ async function world(browser: Browser, view: View, dir: string) {
 	if (yandexHost) throw new Error('Learning tried to load ' + yandexHost);
 }
 
+// A race at a quiz with friends (P1111 3.6): O‘rganish's "Do‘stlar bilan" → the room's lobby with
+// the quiz → three players race five flags → the podium → "Yana o‘ynash" → back to streets.
+async function race(browser: Browser, view: View, dir: string) {
+	const J = 'race';
+	const host = new Player(view, 'host', dir);
+	const f1 = new Player(view, 'friend1', dir);
+	const f2 = new Player(view, 'friend2', dir);
+	const all = [host, f1, f2];
+	for (const p of all) {
+		await p.open(browser, { sg_coach_done: '1' });
+		// a race needs no Yandex
+		await p.page.setRequestInterception(true);
+		p.page.on('request', (r) => {
+			if (/(^|\.)(yandex|yastatic|yandexcloud)\./i.test(new URL(r.url()).hostname))
+				return r.abort();
+			return r.continue();
+		});
+	}
+	const api = (p: Player, path: string) =>
+		p.page.evaluate(async (path: string) => {
+			const r = await fetch(`${location.protocol}//${location.hostname}:8131${path}`, {
+				credentials: 'include'
+			});
+			return r.json();
+		}, path);
+	type RaceState = {
+		you: string;
+		race?: {
+			id: string;
+			questions: string[];
+			runs: {
+				player: string;
+				rights: number;
+				done: boolean;
+				previous?: { rights: number; ms: number };
+			}[];
+		};
+	};
+	const state = (p: Player, code: string) => api(p, `/v1/rooms/${code}`) as Promise<RaceState>;
+
+	// 1. the host: O‘rganish → Asia → Bayroqlar → "Do‘stlar bilan"
+	host.begin();
+	await host.go('/learn');
+	await host.find('button[aria-label="Osiyo"] svg path');
+	await host.tap(await host.find('button[aria-label="Osiyo"]'));
+	await host.find('aria/Osiyo davlatlari[role="heading"]');
+	await host.tap(await host.findText(/^Bayroqlar$/));
+	await host.find('aria/Osiyo bayroqlari[role="heading"]');
+	await sleep(600);
+	const quizHref = await host.page.$eval('a.friends', (a) => a.getAttribute('href')!);
+	const quizId = new URL(quizHref, args.url).searchParams.get('quiz')!;
+	await host.shot(J, 'card', 'the quiz card with "Do‘stlar bilan" beside what you know');
+	await host.tap(await host.find('a.friends'));
+	await host.page.waitForFunction(() => location.pathname.startsWith('/room/'), { timeout: 20000 });
+	await host.find('.quiz-card');
+	await host.find('.quiz-map svg path');
+	await sleep(1200);
+	await host.shot(J, 'lobby', 'the room opened on the quiz: its map, its card, invite, Boshlash');
+	const code = new URL(host.page.url()).pathname.split('/room/')[1];
+
+	// 2. five questions, "Xaritada top"
+	const levelText = () => host.page.$eval('.quiz-card .level span', (el) => el.textContent ?? '');
+	for (let i = 0; i < 6 && !/^5\b/.test((await levelText()).trim()); i++) {
+		const down = await host.find('.quiz-card .level button:first-child', 3000);
+		if (!(await down.isVisible())) break;
+		await host.tap(down);
+		await sleep(700);
+	}
+	if (!/^5\b/.test((await levelText()).trim()))
+		problems.push(`${view.name} race: the level stayed "${await levelText()}", want 5 ta savol`);
+	const kindOn = await host.page.$$eval('.quiz-card .segmented button', (bs) =>
+		bs.map((b) => `${b.textContent?.trim()}:${b.getAttribute('aria-pressed')}`)
+	);
+	if (!/^Xaritada top:true/.test(kindOn[0] ?? ''))
+		problems.push(`${view.name} race: "Xaritada top" not pressed: ${kindOn.join(' | ')}`);
+	await host.shot(J, 'lobby-five', 'the host set 5 questions, "Xaritada top"');
+
+	// 3. the friends come by the code
+	for (const f of [f1, f2]) {
+		f.begin();
+		await f.go('/room/' + code);
+		await f.find('.quiz-facts');
+	}
+	await sleep(2500);
+	if (await f1.has('.quiz-card .level button'))
+		problems.push(`${view.name} race: a friend has ‹ › on the quiz card`);
+	if (await f1.has('.quiz-streets'))
+		problems.push(`${view.name} race: a friend has "Ko‘chalarga qaytish"`);
+	const facts = await f1.page.$eval('.quiz-facts', (el) => (el as HTMLElement).innerText);
+	if (!/5 ta savol/.test(facts))
+		problems.push(`${view.name} race: a friend's card says "${facts}"`);
+	await f1.shot(J, 'lobby-friend', 'a friend sees the quiz as one quiet line');
+	await host.shot(J, 'lobby-three', 'the host with both friends in');
+
+	// 4. Boshlash: the countdown on a friend's phone
+	await host.tap(await host.findText(/^Boshlash$/i));
+	await f2.find('.count .beat', 10000);
+	await f2.shot(J, 'countdown', 'the 3, 2, 1 over the quiz map on a friend’s phone');
+	const first = (await state(host, code)).race!.questions;
+	if (first.length !== 5) problems.push(`${view.name} race: ${first.length} questions, want 5`);
+
+	// 5. the race
+	const places = (await api(host, `/v1/learn/${quizId}`)) as {
+		items: { id: string; place?: string }[];
+	};
+	const shapeOf = (item: string) => {
+		const it = places.items?.find((i) => i.id === item);
+		return it?.place ?? it?.id ?? item;
+	};
+	// a tap selects the shape (a crowded one first zooms), Tasdiqlash answers
+	const answerHere = async (p: Player, slug: string) => {
+		for (let i = 0; i < 4; i++) {
+			await tapTile(p, slug);
+			await sleep(500);
+			if (await p.has(`[data-slug="${slug}"].selected`)) {
+				await p.tap(await p.findText(/^tasdiqlash$/i, 3000));
+				return;
+			}
+		}
+		throw new Error('could not select ' + slug);
+	};
+	async function run(
+		p: Player,
+		o: {
+			wrongFirst?: boolean;
+			slow?: boolean;
+			after?: () => Promise<void>;
+			shots?: (n: number) => Promise<void>;
+		}
+	) {
+		await p.page.waitForSelector('[data-question="1"][data-item]', { timeout: 20000 });
+		for (let n = 1; n <= 5; n++) {
+			const pill = await p.find(`[data-question="${n}"][data-item]`, 20000);
+			const item = await pill.evaluate((el) => el.getAttribute('data-item')!);
+			const right = shapeOf(item);
+			if (o.shots) await o.shots(n);
+			if (o.slow) await sleep(1500);
+			let slug = right;
+			if (o.wrongFirst && n === 1) {
+				// a big country: a crowded small one would zoom on its first tap
+				slug = await p.page.evaluate(
+					(right: string) =>
+						['country-cn', 'country-in', 'country-ru', 'country-sa', 'country-kz', 'country-ir']
+							.filter((id) => id !== right)
+							.find((id) => document.querySelector(`path[role="button"][data-slug="${id}"]`))!,
+					right
+				);
+			}
+			await answerHere(p, slug);
+			if (o.wrongFirst && n === 1) {
+				await p.page.waitForSelector(`path.correct[data-slug="${right}"]`, { timeout: 4000 });
+				await p.shot(J, 'wrong-answer', 'a wrong answer: the right shape turns green');
+			}
+		}
+		await o.after?.();
+	}
+	await Promise.all([
+		run(host, {
+			after: async () => {
+				await host.find('.board', 15000);
+				await host.shot(J, 'waiting', 'the host is done and waits for the others');
+				const line = await host.page
+					.$eval('.board h1', (h) => h.textContent?.trim())
+					.catch(() => '');
+				if (line !== '5 / 5 to‘g‘ri')
+					problems.push(
+						`${view.name} race: the host's result line is "${line}", want "5 / 5 to‘g‘ri"`
+					);
+			}
+		}),
+		run(f1, {
+			wrongFirst: true,
+			shots: async (n) => {
+				if (n === 2) {
+					await sleep(500);
+					await f1.shot(J, 'mid-race', 'a question, the others’ faces under the pill');
+					if (!(await f1.has('.racers li')))
+						problems.push(`${view.name} race: no faces under the pill`);
+				}
+			}
+		}),
+		run(f2, { slow: true })
+	]);
+
+	// 6. the podium
+	for (const p of all) await p.find('.podium', 40000);
+	await sleep(3000);
+	await host.shot(J, 'podium-host', 'the podium on the host’s phone');
+	await f1.shot(J, 'podium-friend1', 'the podium on the last racer’s phone');
+	await f2.shot(J, 'podium-friend2');
+	for (const p of all) {
+		const times = await p.page.$$eval('.podium .time, .rest .time', (els) =>
+			els.map((e) => e.textContent?.trim() ?? '')
+		);
+		if (times.length !== 3 || times.some((x) => !/\d/.test(x)))
+			problems.push(`${view.name} race: ${p.who}'s podium times: ${JSON.stringify(times)}`);
+	}
+	const ids = {
+		host: (await state(host, code)).you,
+		f1: (await state(f1, code)).you,
+		f2: (await state(f2, code)).you
+	};
+	const end = await state(host, code);
+	const order = end.race!.runs.map((r) => r.player);
+	const want = [ids.host, ids.f2, ids.f1];
+	const label = (id: string) => Object.entries(ids).find(([, v]) => v === id)?.[0] ?? id;
+	if (order.join() !== want.join())
+		problems.push(
+			`${view.name} race: race.runs order ${order.map(label).join(', ')}, want host, f2, f1`
+		);
+	const rights = end.race!.runs.map((r) => r.rights);
+	if (rights.join() !== '5,5,4')
+		problems.push(
+			`${view.name} race: rights ${rights.join(',')} (${order.map(label).join(', ')}), want 5,5,4`
+		);
+
+	// 6b. the review under the podium, on friend 1's phone (they missed the first question)
+	const firstId = end.race!.id;
+	const raceDoc = (await api(f1, `/v1/races/${firstId}`)) as {
+		racers: { player: { id: string; name: string } }[];
+	};
+	const f1Name = raceDoc.racers.find((r) => r.player.id === ids.f1)?.player.name ?? '';
+	await f1.page.waitForSelector('.review .q', { timeout: 20000 });
+	await f1.page.$eval('.review', (el) => el.scrollIntoView());
+	await sleep(800);
+	const rowCount = await f1.page.$$eval('.review .q', (els) => els.length);
+	if (rowCount !== 5) problems.push(`${view.name} race: the review has ${rowCount} rows, want 5`);
+	const marksPerRow = await f1.page.$$eval('.review .q .marks', (els) =>
+		els.map((e) => e.querySelectorAll('.avatar').length)
+	);
+	if (marksPerRow.some((n) => n !== 3))
+		problems.push(`${view.name} race: racers per review row ${marksPerRow.join(',')}, want 3 each`);
+	const firstMarks = await f1.page.$$eval('.review .q:first-child .marks .avatar', (els) =>
+		els.map((e) => `${e.getAttribute('title')}:${e.querySelector('i')?.textContent}`)
+	);
+	if (!firstMarks.some((m) => m.endsWith(':✗')))
+		problems.push(`${view.name} race: no ✗ on the first question: ${firstMarks.join(' | ')}`);
+	await f1.shot(J, 'review-list', 'Savollar under the podium: a row per question, every racer ✓/✗');
+	await f1.tap(await f1.find('.review .q:first-child .head'));
+	await f1.page
+		.waitForSelector('.review .q.open .map svg path', { timeout: 15000 })
+		.catch(() => {});
+	await sleep(1500);
+	await f1.page.$eval('.review .q.open', (el) => el.scrollIntoView());
+	await sleep(500);
+	await f1.shot(
+		J,
+		'review-open',
+		'the first question open: right shape green, friend 1’s pick red'
+	);
+	if (!(await f1.page.$('.review .q.open .map path.correct')))
+		problems.push(`${view.name} race: the open question has no green shape`);
+	if (!(await f1.page.$('.review .q.open .map path.wrong')))
+		problems.push(`${view.name} race: the open question has no red shape`);
+	const missLines = await f1.page.$$eval('.review .q.open .misses li', (els) =>
+		els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
+	);
+	const mineLine = missLines.find((l) => f1Name && l.includes(f1Name));
+	if (!missLines.length) problems.push(`${view.name} race: the open row has no line for friend 1`);
+	else if (!mineLine)
+		problems.push(
+			`${view.name} race: the open row's lines lack "${f1Name}": ${missLines.join(' | ')}`
+		);
+	else if (!/→\s*\S/.test(mineLine) || !/⏱/.test(mineLine))
+		problems.push(`${view.name} race: friend 1's line is "${mineLine}", want name → pick ⏱ time`);
+
+	// 7. "Yana o‘ynash": a new race with the same five questions
+	await host.tap(await host.find('.again:not([disabled])'));
+	await host.find('.count .beat', 15000);
+	await host.shot(J, 'again-countdown', 'the host’s "Yana o‘ynash": a new countdown');
+	const second = (await state(host, code)).race!.questions;
+	if ([...first].sort().join() !== [...second].sort().join())
+		problems.push(`${view.name} race: the rematch questions ${second} differ from ${first}`);
+	// the second race: everyone all right
+	await Promise.all([run(host, {}), run(f1, {}), run(f2, { slow: true })]);
+	for (const p of all) await p.find('.podium', 40000);
+	await sleep(3000);
+	const end2 = await state(host, code);
+	const secondId = end2.race!.id;
+	if (!secondId || secondId === firstId)
+		problems.push(`${view.name} race: the rematch needs a new id, got ${secondId}`);
+	await f1.page.evaluate(() => scrollTo(0, 0));
+	await f1.shot(J, 'podium2-friend1', 'second race: friend 1 all right, "+1" on their face');
+	const f1Run = end2.race!.runs.find((r) => r.player === ids.f1);
+	if (f1Run?.rights !== 5)
+		problems.push(`${view.name} race: friend 1 got ${f1Run?.rights} in the second race, want 5`);
+	if (f1Run?.previous?.rights !== 4)
+		problems.push(
+			`${view.name} race: friend 1's previous is ${JSON.stringify(f1Run?.previous)}, want rights 4`
+		);
+	const hostRun = end2.race!.runs.find((r) => r.player === ids.host);
+	if (hostRun?.previous?.rights !== 5)
+		problems.push(
+			`${view.name} race: the host's previous is ${JSON.stringify(hostRun?.previous)}, want rights 5`
+		);
+	// the gains on answers ("+1"); a faster time ("−2 s") is a gain of its own
+	const deltas = await f1.page.$$eval('.podium .gain, .rest .gain', (els) =>
+		els.map((e) => e.textContent?.trim() ?? '').filter((d) => /^[+−]\s*\d+$/.test(d))
+	);
+	if (!deltas.some((d) => /^\+\s*1$/.test(d)))
+		problems.push(`${view.name} race: no "+1" on the podium: ${JSON.stringify(deltas)}`);
+	if (deltas.length !== 1)
+		problems.push(
+			`${view.name} race: podium deltas ${JSON.stringify(deltas)}, want only friend 1's +1`
+		);
+	await host.shot(J, 'podium2-host', 'second race on the host’s phone: no "+" for them');
+
+	// 8a. the race page of the first race, on friend 1's phone
+	await f1.go('/race/' + firstId);
+	await f1.find('.race-page .board .row', 20000);
+	await f1.page.waitForSelector('.review .q', { timeout: 20000 });
+	await sleep(1500);
+	await f1.shot(J, 'race-page', 'the race page: head, standings, then Savollar');
+	const head = await f1.page.$eval('.race-page h1', (h) => h.textContent?.trim() ?? '');
+	if (!head) problems.push(`${view.name} race: the race page has no name`);
+	const standings = await f1.page.$$eval('.race-page .board .row', (els) =>
+		els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
+	);
+	if (standings.length !== 3 || standings.some((x) => !/✓/.test(x) || !/⏱/.test(x)))
+		problems.push(`${view.name} race: race page standings ${JSON.stringify(standings)}`);
+	if (!(await f1.findText(/^Ulashish$/i, 3000).catch(() => null)))
+		problems.push(`${view.name} race: no "Ulashish" on the race page`);
+	// the first race had no earlier one: no "+" there; the second race's page has friend 1's "+1"
+	await f1.go('/race/' + secondId);
+	await f1.find('.race-page .board .row', 20000);
+	await sleep(1000);
+	const gains = await f1.page.$$eval('.race-page .board .gain', (els) =>
+		els.map((e) => e.textContent?.trim() ?? '')
+	);
+	if (!gains.some((g) => /^\+\s*1$/.test(g)))
+		problems.push(`${view.name} race: the second race page has no "+1": ${JSON.stringify(gains)}`);
+	await f1.shot(J, 'race-page-2', 'the second race’s page: friend 1 with "+1"');
+	// a bad id
+	await f1.go('/race/00000000-0000-4000-8000-000000000000');
+	await sleep(1500);
+	await f1.shot(J, 'race-gone', 'a race that is not there: a plain not-found');
+	if (!(await f1.has('.empty-state a[href="/"], .empty-state a, .back')))
+		problems.push(`${view.name} race: the not-found race page has no way back`);
+	if (await f1.has('.race-page .board'))
+		problems.push(`${view.name} race: a bad race id shows standings`);
+	await f1.go('/race/not-a-uuid');
+	await sleep(1500);
+	await f1.shot(J, 'race-bad-uuid', '/race/not-a-uuid');
+	if (!(await f1.has('.empty-state')))
+		problems.push(`${view.name} race: /race/not-a-uuid shows no not-found`);
+
+	// 8b. "Xatolarimni o‘rganish" on friend 1's first race page
+	await f1.go('/race/' + firstId);
+	await f1.page.waitForSelector('.review a.learn', { timeout: 20000 });
+	await f1.shot(J, 'race-page-learn-link', 'the first race page with "Xatolarimni o‘rganish"');
+	const learnHref = await f1.page.$eval('.review a.learn', (a) => a.getAttribute('href') ?? '');
+	const lq = new URL(learnHref, args.url);
+	if (lq.searchParams.get('items') !== first[0] || lq.searchParams.get('mode') !== 'learn')
+		problems.push(`${view.name} race: the learn link is ${learnHref}, want only ${first[0]}`);
+	await f1.tap(await f1.find('.review a.learn'));
+	await f1.page.waitForFunction(() => location.pathname.startsWith('/learn/'), { timeout: 15000 });
+	const asked = await f1.page
+		.waitForSelector('[data-item]', { timeout: 20000 })
+		.then((el) => el!.evaluate((e) => e.getAttribute('data-item')))
+		.catch(() => null);
+	await sleep(1500);
+	await f1.shot(
+		J,
+		'learn-missed-first',
+		'its first question: exactly the one place friend 1 missed'
+	);
+	if (asked !== first[0])
+		problems.push(`${view.name} race: "Xatolarimni o‘rganish" asks ${asked}, want ${first[0]}`);
+
+	// the host leaves; a fresh room on the same quiz
+	await host.tap(await host.find('.more-btn, .menu'));
+	await sleep(600);
+	await host.tap(await host.findText(/^Xonadan chiqish$/i));
+	await sleep(1500);
+	const sure = await host.findText(/^(Ha|Chiqish|Xonadan chiqish)/i, 1500).catch(() => null);
+	if (sure) await host.tap(sure);
+
+	// 9. Profil: "Poygalar" with the two races
+	await host.go('/me');
+	await host.page.waitForSelector('.races .race-row', { timeout: 20000 }).catch(() => {});
+	await sleep(1500);
+	await host.page.$eval('.races', (el) => el.scrollIntoView()).catch(() => {});
+	await host.shot(J, 'profile-races', 'Profil: "Poygalar" with the two races');
+	const rrows = await host.page.$$eval('.races .race-row', (els) =>
+		els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
+	);
+	if (rrows.length !== 2)
+		problems.push(`${view.name} race: Profil lists ${rrows.length} races, want 2`);
+	// everyone answers all right in the rematch: who is first is then down to the time
+	if (rrows.some((x) => !/✓ 5\s*\/\s*5/.test(x) || !/\d-o‘rin/.test(x)))
+		problems.push(
+			`${view.name} race: Profil race rows ${JSON.stringify(rrows)}, want ✓ 5/5 and a place`
+		);
+	if (rrows.length) {
+		await host.tap(await host.find('.races .race-row'));
+		await host.page.waitForFunction(() => location.pathname.startsWith('/race/'), {
+			timeout: 15000
+		});
+		await host.find('.race-page .board .row', 20000);
+		await sleep(1000);
+		await host.shot(J, 'profile-race-opened', 'a tap on a Profil race row opens its page');
+	}
+
+	await host.go(quizHref);
+	await host.page.waitForFunction(() => location.pathname.startsWith('/room/'), { timeout: 20000 });
+	await host.find('.quiz-card');
+	await sleep(1500);
+
+	// 8. back to streets
+	await host.shot(J, 'fresh-lobby', 'a fresh room on the quiz, before going back to streets');
+	await host.tap(await host.find('.quiz-streets'));
+	await host.find('.picker-map path[data-slug]', 15000);
+	await sleep(1500);
+	if (await host.has('.quiz-card, .quiz-streets'))
+		problems.push(`${view.name} race: the quiz card stayed after "Ko‘chalarga qaytish"`);
+	await host.shot(J, 'streets', 'back on the streets: the picker map and the rules line');
+	for (const p of all) await p.page.close();
+}
+
 // KADASTR: the mahallas and mavzes journeys draw the cadastre's borders.
 const JOURNEYS = {
 	solo,
@@ -2137,7 +2556,8 @@ const JOURNEYS = {
 	learn,
 	mahallas,
 	mavzes,
-	world
+	world,
+	race
 } as const;
 
 // Every journey makes new guests, and the API allows 30 an hour per address: a full run makes

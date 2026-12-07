@@ -30,6 +30,32 @@ export function startSession<T extends { id: string; known: boolean }>(
 	};
 }
 
+/** O‘rganish on chosen places only (a race's "Xatolarimni o‘rganish", P1111 3.6): those of the
+ *  quiz's items, in the quiz's order; none of them, nothing chosen. */
+export function chosen<T extends { id: string }>(items: readonly T[], ids: readonly string[]) {
+	const wanted = new Set(ids);
+	const out = items.filter((i) => wanted.has(i.id));
+	return out.length ? out : undefined;
+}
+
+/** A room's race (P1111 3.6): its questions in the server's order, asked once each, from the
+ *  racer's next one (a reload in the middle resumes there). */
+export function raceSession(
+	questions: readonly string[],
+	answered: number,
+	rights: number
+): ReturnType<typeof startSession> {
+	return {
+		mode: 'test',
+		queue: questions.slice(answered),
+		size: questions.length,
+		rights,
+		ms: 0,
+		attempts: answered,
+		missed: []
+	};
+}
+
 export function answer(session: ReturnType<typeof startSession>, right: boolean, elapsed: number) {
 	const [id, ...queue] = session.queue;
 	if (!id) throw new Error('Session is finished');

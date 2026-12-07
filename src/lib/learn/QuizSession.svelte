@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy, untrack } from 'svelte';
+	import { onMount, onDestroy, untrack, type Snippet } from 'svelte';
 	import type { Schemas } from '#lib/api/client.js';
 	import { t, tx } from '#lib/i18n/index.svelte.js';
 	import { fitWords } from '#lib/fit.js';
@@ -9,6 +9,8 @@
 	import PlaceInParent, { placeFace } from '#lib/maps/PlaceInParent.svelte';
 	import {
 		startSession,
+		raceSession,
+		chosen,
 		answer,
 		neighbours,
 		choiceCount,
@@ -37,7 +39,10 @@
 		mode,
 		kind,
 		size,
-		onrestart
+		onrestart,
+		race,
+		below,
+		only
 	}: {
 		quiz: Schemas['Quiz'];
 		base: Area;
@@ -45,10 +50,30 @@
 		mode: Mode;
 		kind: Kind;
 		size: number;
-		onrestart: (mode: Mode, size: number) => void;
+		onrestart?: (mode: Mode, size: number, replay?: boolean) => void;
+		// A room's race (P1111 3.6): Sinov's look and clocks on the room's questions, in their
+		// order; each answer handed to the room as it is given, no end screen, ☰ in place of ×.
+		race?: {
+			questions: string[];
+			answered: number; // already answered: a reload resumes at the next
+			rights: number;
+			onanswer: (n: number, pick: string, right: boolean) => void; // n counts from 1
+			ondone: (rights: number) => void; // after the last answer's verdict
+			onmenu: () => void;
+		};
+		below?: Snippet; // under the question pill: a race's other racers
+		only?: string[]; // O‘rganish on these places alone (a race's "Xatolarimni o‘rganish")
 	} = $props();
+	// just the chosen places, O‘rganish's way: no clock, what's missed comes back
+	const picked = $derived(mode === 'learn' && only ? chosen(quiz.items, only) : undefined);
 	const levelSize = $derived(
-		quiz.card.levels.includes(size) ? size : quiz.card.levels[quiz.card.level]
+		race
+			? race.questions.length
+			: picked
+				? picked.length
+				: quiz.card.levels.includes(size)
+					? size
+					: quiz.card.levels[quiz.card.level]
 	);
 	const two = $derived(quiz.card.steps === 2);
 	const flags = $derived(quiz.card.topic === 'flags');
@@ -56,9 +81,20 @@
 	const byRoute = $derived(Object.fromEntries((buses?.routes ?? []).map((r) => [r.slug, r])));
 	let headHeight = $state(0); // KADASTR: allow for a wrapped hint and the source below it.
 	const limit = $derived((kind === 'name' ? 10 : two ? 25 : 15) * 1000);
-	const back = $derived('/learn?at=' + encodeURIComponent(base.slug));
+	// back to the card as it was set: its place, quiz, find or name, and level
+	const back = $derived(
+		`/learn?at=${encodeURIComponent(base.slug)}&quiz=${quiz.card.id}` +
+			(buses ? '' : `&kind=${kind}`) +
+			`&size=${levelSize}`
+	);
 	const lookup = $derived(Object.fromEntries(quiz.items.map((i) => [i.id, i])));
-	let session = $state.raw(untrack(() => startSession(quiz.items, levelSize, mode)));
+	let session = $state.raw(
+		untrack(() =>
+			race
+				? raceSession(race.questions, race.answered, race.rights)
+				: startSession(picked ?? quiz.items, levelSize, mode)
+		)
+	);
 	let items = $state.raw(untrack(() => quiz.items));
 	let item = $state.raw<Schemas['QuizItem']>();
 	let area = $state.raw(untrack(() => base)),
@@ -161,6 +197,10 @@
 		selected = '';
 		timedOut = false;
 		missedPart = false;
+		if (!session.queue.length && race) {
+			race.ondone(session.rights);
+			return;
+		}
 		if (!session.queue.length) {
 			area = base;
 			item = undefined;
@@ -257,10 +297,11 @@
 		);
 		items = items.map((i) => (i.id === item!.id ? { ...i, known: right } : i));
 		if (right) won = [...won, item.id];
-		else if (!buses) void placeFace(item.place ?? item.id).catch(() => {}); // its face on the end card, ready in time
+		else if (!buses && !race) void placeFace(item.place ?? item.id).catch(() => {}); // its face on the end card, ready in time
 		const last = !session.queue.length;
+		race?.onanswer(session.attempts, timedOut ? '' : selected, right);
 		const test =
-			last && mode === 'test'
+			last && mode === 'test' && !race
 				? { size: levelSize, rights: session.rights, ms: session.ms }
 				: undefined;
 		void saveAnswer(quiz.card.id, { item: item.id, right }, test).then(
@@ -283,7 +324,7 @@
 		} else if (!buses && (stepRight || mode === 'test')) {
 			// a bus waits for "Davom etish": its stops are the useful part
 			timer = setTimeout(next, stepRight ? (kind === 'name' ? 400 : 600) : 1200);
-		}
+		} else if (race) timer = setTimeout(next, 1500); // a bus in a race: its stops a moment, then on
 	}
 </script>
 
@@ -318,20 +359,23 @@
 			{/if}
 			{#if mode === 'learn' && allKnown}
 				<!-- nothing left to learn here: the one key is the test -->
-				<button class="btn btn-primary" onclick={() => onrestart('test', levelSize)}
+				<button class="btn btn-primary" onclick={() => onrestart?.('test', levelSize)}
 					>{t('quizTest')}</button
 				>
 			{:else}
 				<button
 					class="btn btn-primary"
-					onclick={() => onrestart(mode, mode === 'learn' && nextLevel ? nextLevel : levelSize)}
+					onclick={() =>
+						mode === 'learn' && nextLevel
+							? onrestart?.(mode, nextLevel)
+							: onrestart?.(mode, levelSize, true)}
 					>{mode === 'learn' && nextLevel
 						? t('quizNext', { n: nextLevel })
 						: t('quizAgain')}</button
 				>
 				<button
 					class="btn btn-ghost"
-					onclick={() => onrestart(mode === 'learn' ? 'test' : 'learn', levelSize)}
+					onclick={() => onrestart?.(mode === 'learn' ? 'test' : 'learn', levelSize)}
 					>{t(mode === 'learn' ? 'quizTest' : 'quizLearn')}</button
 				>
 			{/if}
@@ -389,7 +433,7 @@
 			captionFlag={caption && flags ? byPlace[selected]?.flag : undefined}
 			shine={phase === 'cheer'}
 			reset={question}
-			headroom={base.credit || isWorldArea(base.slug) || buses ? headHeight + 8 : 0}
+			headroom={race || base.credit || isWorldArea(base.slug) || buses ? headHeight + 8 : 0}
 			foot={phase === 'cheer'
 				? 24
 				: kind === 'find'
@@ -404,7 +448,10 @@
 			goldRoutes={items.filter((i) => i.known).map((i) => i.id)}
 		/>
 		<div class="danger" class:on={low} aria-hidden="true"></div>
-		<a class="cap exit" href={back} aria-label={t('close')}>×</a>
+		{#if race}<button class="cap exit" onclick={race.onmenu} aria-label={t('menu')}>
+				<svg viewBox="0 0 24 24" class="icon"><path d="M4.5 7h15M4.5 12h15M4.5 17h15" /></svg>
+			</button>
+		{:else}<a class="cap exit" href={back} aria-label={t('close')}>×</a>{/if}
 		<div class="head" bind:clientHeight={headHeight}>
 			{#if playing && item}<div
 					class="cap pill"
@@ -429,6 +476,7 @@
 					{phase === 'error' ? t('err_network') : t('waitABit')}
 					{#if phase === 'error'}<button class="chip" onclick={next}>{t('retry')}</button>{/if}
 				</div>{/if}<!-- in the cheer the map speaks for itself -->
+			{@render below?.()}
 			<!-- KADASTR: the borders' source, quiet under the question, far from every key. -->
 			{#if base.credit}<MahallaCredit />{/if}
 		</div>
@@ -465,7 +513,7 @@
 						class="btn btn-primary"
 						onclick={() => submit(selected)}>{t('quizConfirm')}</button
 					>{/if}
-				{#if answered || (!buses && mode === 'learn' && correction)}<button
+				{#if (answered && !race) || (!buses && mode === 'learn' && correction)}<button
 						class="btn btn-primary"
 						onclick={() => (partStep ? enterPart() : next())}>{t('quizContinue')}</button
 					>{/if}
@@ -612,6 +660,9 @@
 	.exit {
 		left: 12px;
 		font-size: 25px;
+	}
+	button.exit {
+		border: none;
 	}
 	.score {
 		right: 12px;

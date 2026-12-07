@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import GameBar from '#lib/components/GameBar.svelte';
 	import { api, call, type Schemas } from '#lib/api/client.js';
 	import { ensureSession, session } from '#lib/session.svelte.js';
@@ -11,8 +11,8 @@
 	import Atlas from '#lib/maps/Atlas.svelte';
 	import { getQuiz } from '#lib/learn/save.js';
 	import { shades, bestScore } from '#lib/learn/progress.js';
-	import { shortName } from '#lib/maps/progress.js'; // KADASTR: compact quiz titles.
-	import { CITY, WORLD, quizParts, cadastreTopic, loadArea, type Area } from '#lib/maps/area.js';
+	import { quizName } from '#lib/learn/name.js';
+	import { CITY, quizParts, cadastreTopic, loadArea, type Area } from '#lib/maps/area.js';
 	import { busMap, type BusMap } from '#lib/maps/buses.js';
 
 	let topic = $state(load('learn_topic', 'regions') === 'districts' ? 'districts' : 'regions');
@@ -44,9 +44,6 @@
 		...mahallaCards.filter((c) => c.area === at),
 		...catalog.filter((c) => c.area === at && c.topic === 'mavzes')
 	]);
-	// KADASTR: Russian names a district in full where its short name is an adjective.
-	const setName = (a: Area, key: 'quizMahallas' | 'quizMavzes') =>
-		t(key, { place: shortName(tx(a.name)), full: tx(a.name) });
 	const busCard = $derived(catalog.find((c) => c.area === at && c.topic === 'buses'));
 	const card = $derived(
 		catalog.find((c) => c.area === at && c.topic === worldTopic) ??
@@ -96,7 +93,13 @@
 					area = a;
 					quiz = q;
 					buses = b;
-					size = q.card.levels[q.card.level];
+					// a shared link's level, when the link is for this card
+					const linked = untrack(() => page.url.searchParams);
+					const asked = Number(linked.get('size'));
+					size =
+						linked.get('quiz') === q.card.id && q.card.levels.includes(asked)
+							? asked
+							: q.card.levels[q.card.level];
 				}
 			},
 			() => {
@@ -106,6 +109,39 @@
 		return () => {
 			live = false;
 		};
+	});
+	// The link carries the card as it is set (the owner, 2026-12-07: "easy to share"): its quiz
+	// (the switch: Viloyatlar | Barcha tumanlar, Tumanlar | Avtobuslar, Mahallalar | Mavzelar,
+	// Davlatlar | Bayroqlar | Poytaxtlar), find or name, and the level. A link opened here sets
+	// the switches once; every change after it writes the link again (its own writes are not
+	// read back, so a quick tap is never undone by a write still on its way).
+	let written = '';
+	$effect(() => {
+		if (page.url.search === written) return;
+		const linked = page.url.searchParams;
+		const c = catalog.find((c) => c.id === linked.get('quiz'));
+		const k = linked.get('kind');
+		if (k === 'find' || k === 'name') kind = k;
+		if (!c || c.area !== (at ?? COUNTRY)) return;
+		if (c.id === 'uz-regions' || c.id === 'uz-districts')
+			topic = c.id === 'uz-regions' ? 'regions' : 'districts';
+		else if (c.topic === 'countries' || c.topic === 'flags' || c.topic === 'capitals')
+			worldTopic = c.topic;
+		else if (c.topic === 'buses') cityTopic = 'buses';
+		else if (c.topic === 'districts' && c.area === CITY) cityTopic = 'districts';
+		else if (c.topic === 'mahallas' || c.topic === 'mavzes') mahallaChoice = c.id; // KADASTR
+	});
+	$effect(() => {
+		const q = quiz;
+		if (!q || q.card.id !== card?.id || !size) return;
+		const next = new URL(page.url.href);
+		for (const key of ['quiz', 'kind', 'size']) next.searchParams.delete(key);
+		next.searchParams.set('quiz', q.card.id);
+		if (q.card.topic !== 'buses') next.searchParams.set('kind', kind);
+		next.searchParams.set('size', String(size));
+		if (next.search === page.url.search) return;
+		written = next.search;
+		void goto(next, { replace: true, reset: false });
 	});
 	// KADASTR: use the same tiles and camera here as in the quiz.
 	const parts = $derived(area && quiz ? quizParts(area, quiz) : undefined);
@@ -142,6 +178,10 @@
 	const bus = $derived(quiz?.card.topic === 'buses');
 	const url = (mode: string) =>
 		`/learn/${quiz?.card.id}?mode=${mode}&kind=${bus ? 'name' : kind}&size=${size}`;
+	// "Do‘stlar bilan" (P1111 3.6): the Do‘stlar tab opens the room on this quiz, as it is set here
+	const friends = $derived(
+		`/friends?quiz=${quiz?.card.id}&size=${size}&kind=${bus ? 'name' : kind}`
+	);
 </script>
 
 <svelte:head><title>{t('tabLearn')} · GeoShafaq</title></svelte:head>
@@ -198,11 +238,7 @@
 								>
 							{/each}
 						</div>
-						<h1 class="d">
-							{t(area.slug === WORLD ? `${activeWorldTopic}World` : `${activeWorldTopic}Area`, {
-								place: tx(area.name)
-							})}
-						</h1>
+						<h1 class="d">{quizName(quiz.card, area)}</h1>
 					{:else if area.credit}
 						<!-- KADASTR: switch between district quizzes in place. -->
 						{#if sets.length > 1}
@@ -218,9 +254,7 @@
 								{/each}
 							</div>
 						{/if}
-						<h1 class="d">
-							{setName(area, quiz.card.topic === 'mavzes' ? 'quizMavzes' : 'quizMahallas')}
-						</h1>
+						<h1 class="d">{quizName(quiz.card, area)}</h1>
 					{:else}
 						{#if area.slug === CITY && busCard}<div class="segmented">
 								{#each cityTopics as v}<button
@@ -231,22 +265,32 @@
 										}}>{t(v)}</button
 									>{/each}
 							</div>{/if}
-						<h1 class="d">
-							{bus ? t('busesTitle') : t('quizDistricts', { place: tx(area.name) })}
-						</h1>
+						<h1 class="d">{quizName(quiz.card, area)}</h1>
 					{/if}
-					<p>
-						{t('quizKnown', {
-							n: quiz.card.known,
-							m: quiz.card.count
-						})}{#if quiz.card.known === quiz.card.count}{' '}<small>· {t('quizAllKnown')}</small
-							>{/if}
-					</p>
-					<progress
-						aria-label={t('quizKnown', { n: quiz.card.known, m: quiz.card.count })}
-						value={quiz.card.known}
-						max={quiz.card.count}
-					></progress>
+					<!-- the quiz with friends: a small key beside what you know, so the card keeps its
+					     height and the green keys stay the ones to press -->
+					<div class="known">
+						<p>
+							{t('quizKnown', {
+								n: quiz.card.known,
+								m: quiz.card.count
+							})}{#if quiz.card.known === quiz.card.count}{' '}<small>· {t('quizAllKnown')}</small
+								>{/if}
+						</p>
+						<progress
+							aria-label={t('quizKnown', { n: quiz.card.known, m: quiz.card.count })}
+							value={quiz.card.known}
+							max={quiz.card.count}
+						></progress>
+						<a class="friends" href={friends}>
+							<svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
+								<circle cx="9" cy="8" r="3.5" />
+								<path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5" />
+								<path d="M16 5.5a3 3 0 0 1 0 6M17 14.5c2.4 0 4.1 1.5 4.6 4" />
+							</svg>
+							{t('quizWithFriends')}
+						</a>
+					</div>
 					<div class="level" role="group" aria-label={t('quizLevel')}>
 						<button
 							class="icon-btn"
@@ -322,9 +366,46 @@
 		font-size: clamp(21px, 5vw, 30px);
 		line-height: 1.15;
 	}
-	.card p {
+	/* what you know over its bar, "Do‘stlar bilan" beside both: the same height as before */
+	.known {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 5px 10px;
+	}
+	.known p {
 		font-weight: 650;
-		margin-bottom: -7px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.friends {
+		grid-column: 2;
+		grid-row: 1 / 3;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 32px;
+		padding: 0 11px 0 9px;
+		border-radius: 12px;
+		background: var(--quiet-bg);
+		box-shadow: inset 0 0 0 1.5px var(--quiet-line);
+		color: var(--ink-2);
+		font-size: 13px;
+		font-weight: 700;
+		white-space: nowrap;
+		text-decoration: none;
+		transition: transform 0.1s;
+	}
+	.friends:hover {
+		color: var(--ink);
+	}
+	.friends:active {
+		transform: scale(0.95);
+	}
+	.friends .icon {
+		width: 18px;
+		height: 18px;
 	}
 	progress {
 		width: 100%;
@@ -394,7 +475,6 @@
 			gap: 6px;
 			padding: 10px;
 		}
-		.card p,
 		.level {
 			margin: 0;
 		}

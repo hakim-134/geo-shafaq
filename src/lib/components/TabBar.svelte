@@ -13,7 +13,13 @@
 	} from '#lib/current-room.js';
 	import { fmtNum } from '#lib/format.js';
 
-	let { active }: { active: ReturnType<typeof activeTab> } = $props();
+	let {
+		active,
+		roomPlayers
+	}: {
+		active: ReturnType<typeof activeTab>;
+		roomPlayers?: number; // the open room's lobby, live: the badge follows it
+	} = $props();
 
 	const tabs = [
 		{ id: 'play', href: '/', label: 'tabPlay' },
@@ -22,7 +28,8 @@
 		{ id: 'profile', href: '/me', label: 'profile' }
 	] as const;
 
-	let roomCount = $state(0);
+	let fetched = $state(0);
+	const roomCount = $derived(roomPlayers ?? fetched);
 	let lastCode: string | null = null;
 	let lastVersion: number | undefined;
 	let checking: object | undefined;
@@ -33,7 +40,7 @@
 		if (code !== lastCode || version !== lastVersion) {
 			lastCode = code;
 			lastVersion = version;
-			roomCount = 0;
+			fetched = 0;
 			checking = undefined;
 		}
 		if (!code || checking) return;
@@ -45,7 +52,7 @@
 			if (!current()) return;
 			const state = await call(api().GET('/v1/rooms/{code}', { params: { path: { code } } }));
 			if (!current()) return;
-			if (isCurrentRoom(code, state)) roomCount = state.players.filter((p) => !p.left).length;
+			if (isCurrentRoom(code, state)) fetched = state.players.filter((p) => !p.left).length;
 			else forgetRoom(code);
 		} catch (e) {
 			if (current() && e instanceof ApiError && (e.code === 'no_room' || e.status === 404))

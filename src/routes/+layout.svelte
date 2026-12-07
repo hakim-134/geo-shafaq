@@ -4,7 +4,7 @@
 	import { page } from '$app/state';
 	import { onMount, setContext } from 'svelte';
 	import TabBar from '#lib/components/TabBar.svelte';
-	import { activeTab, roomLobbyContext, type SetRoomLobby } from '#lib/tabs.js';
+	import { activeTab, roomLobbyContext, type RoomLobby, type SetRoomLobby } from '#lib/tabs.js';
 	import type { LayoutProps } from './$types';
 	import { toast } from '#lib/toast.svelte.js';
 	import { i18n } from '#lib/i18n/index.svelte.js';
@@ -14,14 +14,14 @@
 
 	let { children }: LayoutProps = $props();
 
-	let lobby = $state<string | null>(null);
-	setContext<SetRoomLobby>(roomLobbyContext, (code) => (lobby = code));
+	let lobby = $state<RoomLobby | null>(null);
+	setContext<SetRoomLobby>(roomLobbyContext, (room) => (lobby = room));
 
 	const path = $derived(page.url.pathname);
 	const showTabs = $derived(
 		!path.startsWith('/game/') &&
 			!page.params.quiz &&
-			(!path.startsWith('/room/') || lobby === page.params.code?.toUpperCase())
+			(!path.startsWith('/room/') || lobby?.code === page.params.code?.toUpperCase())
 	);
 	let content: HTMLDivElement;
 	const scrollArea = () => {
@@ -58,7 +58,7 @@
 	<div class="content" class:page-scroll={showTabs} bind:this={content}>
 		{@render children()}
 	</div>
-	{#if showTabs}<TabBar active={activeTab(path)} />{/if}
+	{#if showTabs}<TabBar active={activeTab(path)} roomPlayers={lobby?.players} />{/if}
 </div>
 
 <SignInSheet />
