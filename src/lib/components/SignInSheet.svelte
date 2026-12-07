@@ -12,6 +12,7 @@
 	import { fmtNum } from '#lib/format.js';
 
 	const copy = {
+		rated: { title: 'ratedSignIn', text: 'fairAccounts' },
 		save: { title: 'signInTitle', text: 'signInText' },
 		link: { title: 'signInLinkTitle', text: 'signInLinkText' },
 		photo: { title: 'signInPhotoTitle', text: 'signInPhotoText' }

@@ -11,7 +11,8 @@
 	import { api, call, ApiError, type GameListItem, type MapSummary } from '#lib/api/client.js';
 	import { t, tx, type Key } from '#lib/i18n/index.svelte.js';
 	import { ensureSession, session } from '#lib/session.svelte.js';
-	import { openSignIn } from '#lib/account.svelte.js';
+	import StrangerSheet from '#lib/game/duel/StrangerSheet.svelte';
+	import { account, openSignIn } from '#lib/account.svelte.js';
 	import { fmtNum } from '#lib/format.js';
 	import { loadChoice, saveChoice, rulesFor, testProviders } from '#lib/rules.js';
 	import RulesForm from '#lib/game/RulesForm.svelte';
@@ -275,6 +276,10 @@
 					{#if playName}<span class="play-name">{playName}</span>{/if}
 				</span>
 			</button>
+			{#if account.config?.strangers}<StrangerSheet
+					pick={shownPlace ?? picks[0]}
+					disabled={!me || banned}
+				/>{/if}
 		</div>
 
 		{#if loaded && !newPlayer && last}

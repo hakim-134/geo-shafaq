@@ -17,7 +17,7 @@ import { t } from '#lib/i18n/index.svelte.js';
 export const account = $state<{
 	config: AppConfig | null;
 	open: boolean; // the sign-in sheet
-	reason: 'link' | 'save' | 'photo';
+	reason: 'link' | 'save' | 'photo' | 'rated';
 	tg: { code: string; url: string; expires: number } | null;
 	tgError: boolean;
 	merge: MergeOffer | null; // another account asks to be joined into this one
@@ -36,7 +36,10 @@ let configLoading: Promise<AppConfig | null> | null = null;
 
 export function loadConfig(): Promise<AppConfig | null> {
 	configLoading ??= call(api().GET('/v1/config')).then(
-		(c) => (account.config = c),
+		(c) => {
+			account.config = c;
+			return account.config;
+		},
 		() => {
 			configLoading = null;
 			return null;

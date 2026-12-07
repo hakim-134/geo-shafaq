@@ -17,7 +17,7 @@
 	import RaceRow from '#lib/learn/RaceRow.svelte';
 	import { api, call, type Profile, type Schemas } from '#lib/api/client.js';
 	import { ensureSession, session } from '#lib/session.svelte.js';
-	import { openSignIn } from '#lib/account.svelte.js';
+	import { account, openSignIn } from '#lib/account.svelte.js';
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 	import { fmtMonth, fmtNum } from '#lib/format.js';
 	import { fitWords } from '#lib/fit.js';
@@ -198,6 +198,21 @@
 				{/if}
 
 				<nav class="panel-list">
+					{#if account.config?.strangers && !me.user.guest}
+						{@const rating = profile.user.rating ?? me.user.rating}
+						<MenuRow
+							href="/rating"
+							label={t('rating')}
+							fact={fmtNum(rating?.value ?? 1000) +
+								' · ' +
+								t('ratedCount', { n: rating?.duels ?? 0 })}
+							color="var(--gold-lo)"
+						>
+							{#snippet icon()}<svg viewBox="0 0 24 24"
+									><path d="M4 19v-5h4v5m2 0V5h4v14m2 0V9h4v10" /></svg
+								>{/snippet}
+						</MenuRow>
+					{/if}
 					<MenuRow
 						href="/games"
 						label={t('myGames')}

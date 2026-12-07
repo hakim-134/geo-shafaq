@@ -5,6 +5,7 @@
 	// isn't earned stays out of sight): before the first street learned the card counts the
 	// streets seen; before the first street seen there is no card; a number at 0 has no cell.
 	// The player's own page is a menu of its own (routes/me).
+	import { account } from '#lib/account.svelte.js';
 	import Face from '#lib/components/Face.svelte';
 	import { fitWords } from '#lib/fit.js';
 	import type { Snippet } from 'svelte';
@@ -28,6 +29,9 @@
 		{#if u.banned}<span class="kick-tag banned">{t('bannedBadge')}</span>
 		{:else if u.guest}<span class="kick-tag">{t('guestBadge')}</span>{/if}
 		<h1 class="d float" use:fitWords={u.name}>{u.name}</h1>
+		{#if account.config?.strangers && u.rating}<p>
+				{t('rating')} · <b class="d">{fmtNum(u.rating.value)}</b>
+			</p>{/if}
 		<p class="joined">{t('joined', { date: fmtMonth(u.joinedAt, i18n.lang) })}</p>
 	</div>
 </section>

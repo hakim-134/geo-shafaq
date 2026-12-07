@@ -8,5 +8,6 @@ export function activeTab(path: string): 'play' | 'friends' | 'learn' | 'profile
 	if (!root) return 'play';
 	if (root === 'friends' || root === 'room') return 'friends';
 	if (root === 'learn' && !sub) return 'learn';
-	if (['me', 'settings', 'shop', 'games', 'races', 'race'].includes(root)) return 'profile';
+	if (['me', 'settings', 'rating', 'shop', 'games', 'races', 'race'].includes(root))
+		return 'profile';
 }

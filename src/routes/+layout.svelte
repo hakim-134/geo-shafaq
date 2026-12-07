@@ -10,7 +10,7 @@
 	import { i18n } from '#lib/i18n/index.svelte.js';
 	import { watchErrors } from '#lib/errors.js';
 	import SignInSheet from '#lib/components/SignInSheet.svelte';
-	import { signInFromTelegramApp } from '#lib/account.svelte.js';
+	import { loadConfig, signInFromTelegramApp } from '#lib/account.svelte.js';
 
 	let { children }: LayoutProps = $props();
 
@@ -19,7 +19,8 @@
 
 	const path = $derived(page.url.pathname);
 	const showTabs = $derived(
-		!path.startsWith('/game/') &&
+		path !== '/duel' &&
+			!path.startsWith('/game/') &&
 			!page.params.quiz &&
 			(!path.startsWith('/room/') || lobby?.code === page.params.code?.toUpperCase())
 	);
@@ -45,6 +46,7 @@
 		};
 	});
 
+	void loadConfig();
 	watchErrors();
 	// opened inside Telegram (the bot's Mini App button): signs in by itself
 	signInFromTelegramApp();

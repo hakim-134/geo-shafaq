@@ -5,7 +5,7 @@
 	// as the duel left them (the round's own bars), then the duel round by round: score · hit ·
 	// score, the hit pointing at whom it hit; a tap on a round shows it alone on the map.
 	import type { Snippet } from 'svelte';
-	import type { RoomPlayer } from '#lib/api/client.js';
+	import type { RoomPlayer, Schemas } from '#lib/api/client.js';
 	import Face from '#lib/components/Face.svelte';
 	import Confetti from '../Confetti.svelte';
 	import { fmtNum } from '#lib/format.js';
@@ -14,16 +14,28 @@
 	import HealthBar, { type BarSide } from './HealthBar.svelte';
 	import { fmtMultiplier, showMultiplier, type DuelRow } from './duel.js';
 
+	type EndSide = BarSide & { rating?: Schemas['DuelRating'] };
+
 	interface Props {
-		pair: [BarSide, BarSide]; // this phone's own player first
+		pair: readonly [EndSide, EndSide]; // this phone's own player first
 		outcome: 'win' | 'other' | 'draw';
 		winner?: RoomPlayer;
+		opponent?: string;
 		rows: DuelRow[];
 		start: number; // the health each began with
 		map?: Snippet; // a phone keeps the map in reach above the rounds
 		pick?: number | null; // the round shown alone on the map (its index)
 	}
-	let { pair, outcome, winner, rows, start, map, pick = $bindable(null) }: Props = $props();
+	let {
+		pair,
+		outcome,
+		winner,
+		opponent,
+		rows,
+		start,
+		map,
+		pick = $bindable(null)
+	}: Props = $props();
 
 	let party = $state(false);
 	$effect(() => {
@@ -38,24 +50,37 @@
 	});
 </script>
 
+{#snippet profile(player: RoomPlayer | undefined, child: Snippet)}
+	{#if player && player.id === opponent}
+		<a href={'/u/' + player.id} aria-label={player.name}>{@render child()}</a>
+	{:else}
+		{@render child()}
+	{/if}
+{/snippet}
+
 <div class="duel-end">
 	<div class="hero">
 		{#if outcome === 'draw'}
 			<div class="faces two">
-				{#each pair as s, i (i)}<Face player={s.player} fallback="?" class="ring" ring={s.ring}
-						><em class="pc"></em></Face
-					>{/each}
+				{#each pair as s, i (i)}{#snippet face()}<Face
+							player={s.player}
+							fallback="?"
+							class="ring"
+							ring={s.ring}><em class="pc"></em></Face
+						>{/snippet}{@render profile(s.player, face)}{/each}
 			</div>
 			<h1 class="d float">{t('duelDraw')}</h1>
 		{:else}
 			<div class="faces">
-				<Face
-					player={winner}
-					fallback="?"
-					class="ring"
-					ring={pair.find((s) => s.player?.id === winner?.id)?.ring}
-					><em class="pc"></em><span class="crown" aria-hidden="true">👑</span></Face
-				>
+				{#snippet face()}
+					<Face
+						player={winner}
+						fallback="?"
+						class="ring"
+						ring={pair.find((s) => s.player?.id === winner?.id)?.ring}
+						><em class="pc"></em><span class="crown" aria-hidden="true">👑</span></Face
+					>
+				{/snippet}{@render profile(winner, face)}
 			</div>
 			{#if outcome === 'win'}
 				<h1 class="d float victory">{t('duelVictory')}</h1>
@@ -64,8 +89,21 @@
 			{/if}
 		{/if}
 		<div class="bars">
-			<HealthBar side={pair[0]} {start} at="left" />
-			<HealthBar side={pair[1]} {start} at="right" />
+			{#each pair as side, i (i)}
+				{@const rating = side.rating}
+				<div class="bar-column">
+					{#snippet bar()}<HealthBar {side} {start} at={i === 0 ? 'left' : 'right'} />{/snippet}
+					{@render profile(side.player, bar)}
+					{#if rating}
+						{@const change = rating.after - rating.before}
+						<p class="rating-change d" class:gain={change > 0}>
+							{fmtNum(rating.after)} ({change < 0 ? '−' : change > 0 ? '+' : ''}{fmtNum(
+								Math.abs(change)
+							)})
+						</p>
+					{/if}
+				</div>
+			{/each}
 		</div>
 	</div>
 
@@ -78,9 +116,9 @@
 				{#each pair as s, i (i)}
 					{#if i === 1}<span></span>{/if}
 					<span class="who" class:you={s.you}
-						><Face player={s.player} fallback="?" class="ring" ring={s.ring}
-							><em class="pc"></em></Face
-						><span>{s.player?.name ?? ''}</span></span
+						>{#snippet face()}<Face player={s.player} fallback="?" class="ring" ring={s.ring}
+								><em class="pc"></em></Face
+							>{/snippet}{@render profile(s.player, face)}<span>{s.player?.name ?? ''}</span></span
 					>
 				{/each}
 			</div>
@@ -125,6 +163,23 @@
 {#if party}<Confetti />{/if}
 
 <style>
+	a {
+		display: block;
+		color: inherit;
+		text-decoration: none;
+	}
+	.bar-column {
+		min-width: 0;
+	}
+	.rating-change {
+		display: block;
+		margin-top: 4px;
+		color: var(--on-ground-3);
+		text-align: center;
+	}
+	.rating-change.gain {
+		color: var(--gold-text);
+	}
 	.duel-end {
 		display: flex;
 		flex-direction: column;

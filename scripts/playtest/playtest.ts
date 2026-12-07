@@ -42,7 +42,8 @@ const { values: args } = parseArgs({
 		views: { type: 'string', default: 'phone-light,phone-dark,laptop,laptop-dark' },
 		only: {
 			type: 'string',
-			default: 'solo,room,duel,places,challenge,missed,shop,learn,mahallas,mavzes,world,photo'
+			default:
+				'solo,room,duel,strangers,places,challenge,missed,shop,learn,mahallas,mavzes,world,photo'
 		},
 		chrome: { type: 'string', default: process.env.CHROME ?? '/usr/bin/google-chrome' }
 	}
@@ -716,6 +717,15 @@ async function room(browser: Browser, view: View, dir: string) {
 	for (const p of all) await p.page.close();
 }
 
+async function guessFarAway(friend: Player) {
+	await friend.page.setRequestInterception(true);
+	friend.page.on('request', (r) =>
+		r.method() === 'POST' && /\/guess$/.test(r.url())
+			? r.continue({ postData: JSON.stringify({ pos: { lat: -30, lon: 20 } }) })
+			: r.continue()
+	);
+}
+
 // A duel: two players, 6 000 health each. The host is close, the friend far (his guess is sent to
 // the other side of the world), so the friend's health falls; in round 2 (round 1 can't end it:
 // at most 5 000 of 6 000) the friend does not guess and the 15 s deadline passes.
@@ -726,12 +736,7 @@ async function duel(browser: Browser, view: View, dir: string) {
 	await host.open(browser, { sg_choice: JSON.stringify(ROOM_CHOICE), sg_coach_done: '1' });
 	await friend.open(browser, { sg_coach_done: '1' });
 	// the friend's guesses land far away (the host's are real taps on the map)
-	await friend.page.setRequestInterception(true);
-	friend.page.on('request', (r) =>
-		r.method() === 'POST' && /\/guess$/.test(r.url())
-			? r.continue({ postData: JSON.stringify({ pos: { lat: -30, lon: 20 } }) })
-			: r.continue()
-	);
+	await guessFarAway(friend);
 	const all = [host, friend];
 
 	host.begin();
@@ -1385,24 +1390,7 @@ async function testPicture(page: Page) {
 	return path;
 }
 
-async function photo(browser: Browser, view: View, dir: string) {
-	const J = 'photo';
-	const host = new Player(view, 'photo', dir);
-	const friend = new Player(view, 'photo-friend', dir);
-	const edit = 'a[aria-label="Ism va belgi"]';
-	const framedPhoto = '[data-frame="frame-zar"] img';
-	const camera = '[role=radio][aria-label="Rasm"]:not(:disabled)';
-	const pictureShown = (p: Player, selector: string, timeout = 15000) =>
-		p.page.waitForFunction(
-			(selector: string) => {
-				const img = document.querySelector<HTMLImageElement>(selector);
-				return img && img.complete && img.naturalWidth > 0;
-			},
-			{ timeout },
-			selector
-		);
-	await host.open(browser, { sg_choice: JSON.stringify(ROOM_CHOICE), sg_coach_done: '1' });
-	host.begin();
+async function openTestAccount(host: Player) {
 	const [session] = await Promise.all([
 		host.page.waitForResponse(
 			(r) =>
@@ -1444,6 +1432,161 @@ async function photo(browser: Browser, view: View, dir: string) {
 		}
 	);
 	await host.page.reload({ waitUntil: 'networkidle2' });
+	return id;
+}
+
+async function strangers(browser: Browser, view: View, dir: string) {
+	const J = 'strangers';
+	const winner = new Player(view, 'stranger', dir);
+	const other = new Player(view, 'stranger-other', dir);
+	const players = [winner, other];
+	const fail = (message: string) => problems.push(view.name + ' strangers: ' + message);
+	try {
+		const ids = await Promise.all(
+			players.map(async (p) => {
+				await p.open(browser, { sg_coach_done: '1' });
+				p.begin();
+				return openTestAccount(p);
+			})
+		);
+		await guessFarAway(other);
+		await winner.findText(/^Notanish bilan duel$/i);
+		await winner.shot(J, 'home-key');
+		for (const p of players) {
+			await p.tap(await p.findText(/^Notanish bilan duel$/i));
+			await p.find('[role=dialog] .choices');
+			await sleep(350);
+		}
+		await winner.shot(J, 'sheet');
+		await winner.tap(await winner.findText(/^Reyting uchun/i));
+		await winner.find('.search .clock');
+		await winner.shot(J, 'searching');
+		await other.tap(await other.findText(/^Reyting uchun/i));
+		await other.page.waitForFunction(
+			() => document.querySelector('.search h1')?.textContent?.includes('Raqib topildi!'),
+			{ polling: 50 }
+		);
+		await other.shot(J, 'found');
+
+		for (let round = 1; round <= 30; round++) {
+			await Promise.all(players.map((p) => p.roundReady()));
+			await Promise.all(players.map((p) => p.guess()));
+			await Promise.all(players.map((p) => p.find('.band, .duel-end')));
+			await Promise.all(
+				players.map((p) =>
+					p.page.waitForFunction(
+						(n) => {
+							if (document.querySelector('.duel-end')) return true;
+							return Number(document.querySelector('.duel-hud .round b')?.textContent) > n;
+						},
+						{ timeout: 45000 },
+						round
+					)
+				)
+			);
+			if (await winner.has('.duel-end')) break;
+		}
+
+		const values: number[] = [];
+		for (const [i, p] of players.entries()) {
+			await p.find('.rating-change');
+			await p.findText(/^Yangi raqib$/i);
+			const lines = await p.page.$$eval('.rating-change', (els) =>
+				els.map((el) => el.textContent?.replace(/\s/g, ''))
+			);
+			const expected = i === 0 ? '+' : '−';
+			const own = /^(\d+)\(([+−])(\d+)\)$/.exec(lines[0] ?? '');
+			const theirs = /^(\d+)\(([+−])(\d+)\)$/.exec(lines[1] ?? '');
+			if (
+				lines.length !== 2 ||
+				!own ||
+				!theirs ||
+				own[2] !== expected ||
+				theirs[2] === expected ||
+				Number(own[3]) === 0 ||
+				Number(own[1]) !== 1000 + (i === 0 ? 1 : -1) * Number(own[3]) ||
+				Number(own[1]) + Number(theirs[1]) !== 2000
+			)
+				fail(p.who + ' has unexpected rating changes: ' + lines);
+			values.push(Number(own?.[1]));
+			await sleep(700);
+			await p.shot(J, i ? 'end-other' : 'end-winner');
+		}
+		for (const [i, p] of players.entries()) {
+			await p.go('/me');
+			const row = await p.find('a[href="/rating"]');
+			await row.scrollIntoView();
+			const profileRating = await row.evaluate((el) =>
+				el.querySelector('.fact')?.textContent?.split('·')[0].replace(/\s/g, '')
+			);
+			if (Number(profileRating) !== values[i]) fail(p.who + ' profile rating differs from the end');
+			if (!i) await p.shot(J, 'profile-row');
+			await p.tap(row);
+			await p.find('.rating-row.mine');
+			const shown = await p.page.$$eval('.rating-row', (rows) =>
+				rows.map((row) => ({
+					href: row.getAttribute('href'),
+					value: Number(row.querySelector('.value')?.textContent?.replace(/\s/g, '')),
+					mine: row.classList.contains('mine')
+				}))
+			);
+			if (!shown.some((r) => r.href === '/u/' + ids[i] && r.value === values[i] && r.mine))
+				fail(p.who + ' missing or incorrect in the rating table');
+			for (const r of shown) {
+				const j = ids.findIndex((id) => r.href === '/u/' + id);
+				if (j >= 0 && r.value !== values[j]) fail('wrong table rating for ' + ids[j]);
+			}
+			if (!i) await p.shot(J, 'rating-table');
+		}
+
+		await winner.go('/');
+		await winner.tap(await winner.findText(/^Notanish bilan duel$/i));
+		await winner.find('[role=dialog] .choices');
+		await sleep(350);
+		await winner.tap(await winner.findText(/^Shunchaki/i));
+		await winner.findText(/^Kutaman$/i, 22000);
+		if (
+			!(await winner.page.$eval(
+				'.search h1',
+				(h) => h.textContent?.trim() === 'Hozir boshqa hech kim qidirmayapti'
+			))
+		)
+			fail('the empty queue did not explain who is looking');
+		await winner.findText(/^Do‘st bilan$/i);
+		await winner.findText(/^Yolg‘iz o‘ynash$/i);
+		await winner.shot(J, 'nobody');
+		await Promise.all([
+			winner.page.waitForResponse(
+				(r) =>
+					new URL(r.url()).pathname === '/v1/match' && r.request().method() === 'DELETE' && r.ok()
+			),
+			winner.tap(await winner.findText(/^Bekor qilish$/i))
+		]);
+		await winner.find('.home');
+	} finally {
+		await Promise.all(players.map((p) => p.page?.close()));
+	}
+}
+
+async function photo(browser: Browser, view: View, dir: string) {
+	const J = 'photo';
+	const host = new Player(view, 'photo', dir);
+	const friend = new Player(view, 'photo-friend', dir);
+	const edit = 'a[aria-label="Ism va belgi"]';
+	const framedPhoto = '[data-frame="frame-zar"] img';
+	const camera = '[role=radio][aria-label="Rasm"]:not(:disabled)';
+	const pictureShown = (p: Player, selector: string, timeout = 15000) =>
+		p.page.waitForFunction(
+			(selector: string) => {
+				const img = document.querySelector<HTMLImageElement>(selector);
+				return img && img.complete && img.naturalWidth > 0;
+			},
+			{ timeout },
+			selector
+		);
+	await host.open(browser, { sg_choice: JSON.stringify(ROOM_CHOICE), sg_coach_done: '1' });
+	host.begin();
+	const id = await openTestAccount(host);
 	await host.tap(await host.findText(/Profil$/i));
 	await host.tap(await host.find(edit));
 	const tile = await host.find('[role=radiogroup] > ' + camera + ':first-child');
@@ -2951,6 +3094,7 @@ const JOURNEYS = {
 	shop,
 	photo,
 	duel,
+	strangers,
 	s6,
 	learn,
 	mahallas,

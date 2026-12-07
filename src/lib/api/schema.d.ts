@@ -1289,6 +1289,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/match": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Look for a stranger to duel (P1111 5.2); the page calls again every 2 s while it waits.
+         * @description Joins the queue of `kind` (and of `place`, for `fun`), or keeps the caller's place in it;
+         *     a caller who has not called for 6 s is out of it. When two players are matched, the
+         *     server opens a duel room with both (`RoomState.stranger`), starts it at once, and both
+         *     calls answer `matched` with its code; the page opens `/room/{code}`. A caller already
+         *     matched gets the same answer again until that room ends.
+         *     `rated` is the whole of Uzbekistan and needs an account (`403 sign_in`); `fun` is the
+         *     place the player picked, never rated. Nothing here is invented: `others` counts the
+         *     real players waiting in the same queue, and nobody is matched with a bot.
+         *     With the server's `STRANGERS` setting off: `403 strangers_off` (see `AppConfig.strangers`).
+         */
+        post: operations["findMatch"];
+        /** Stop looking (the queue forgets the caller at once). */
+        delete: operations["leaveMatch"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The table of the best (P1111 5.3): the top 50 by rating, and the caller's own row. */
+        get: operations["getRatings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/learn": {
         parameters: {
             query?: never;
@@ -1504,6 +1550,8 @@ export interface components {
             guest: boolean;
             banned?: boolean;
             prefs?: components["schemas"]["Prefs"];
+            /** @description Absent for a guest. */
+            rating?: components["schemas"]["Rating"];
         };
         /** @description The player's own preferences. Absent fields are not set yet (the device's own choice stands). */
         Prefs: {
@@ -1551,6 +1599,8 @@ export interface components {
             googleClientId?: string;
             /** @description The emojis a player may pick. */
             avatars: string[];
+            /** @description Duels with strangers (`/v1/match`) are open on this server. Off on the live server until the Yandex license (P1111 5.4); absent = off. */
+            strangers?: boolean;
         };
         TelegramStart: {
             code: string;
@@ -1590,6 +1640,8 @@ export interface components {
             joinedAt: string;
             /** @description The shop's profile frame the player wears. */
             frame?: string;
+            /** @description Absent before the player's first rated duel. */
+            rating?: components["schemas"]["Rating"];
         };
         ProfileStats: {
             games: number;
@@ -2175,6 +2227,62 @@ export interface components {
             duel?: boolean;
         };
         /**
+         * @description rated: the whole of Uzbekistan, accounts only, moves both ratings. fun: one place the player picked, anyone, no rating.
+         * @enum {string}
+         */
+        MatchKind: "rated" | "fun";
+        MatchRequest: {
+            kind: components["schemas"]["MatchKind"];
+            /** @description `fun` only (required there): the map's slug, as `CreateRoom.map`. Players meet only someone who picked the same. */
+            place?: string;
+            /** @description Test panoramas (the hidden switch, `Rules.providers`): honoured only where the server allows them; players are matched only with others who ask the same. */
+            providers?: string[];
+        };
+        MatchStatus: {
+            /** @enum {string} */
+            status: "waiting" | "matched";
+            /** @description The duel room's code, when matched. */
+            room?: string;
+            /** @description Milliseconds since the caller joined this queue. */
+            waited: number;
+            /** @description Other players waiting in the same queue right now: real, 0 = nobody else. */
+            others: number;
+        };
+        /** @description An Elo-style number (P1111 5.3): every account starts at 1 000; after a rated duel the winner takes points from the loser, more when the loser was rated higher (K = 32; a draw counts ½; leaving counts as losing). */
+        Rating: {
+            value: number;
+            /** @description Rated duels played. */
+            duels: number;
+        };
+        RatingRow: {
+            /** @description 1 is the best; equal values share a rank. */
+            rank: number;
+            user: components["schemas"]["PublicUser"];
+            rating: components["schemas"]["Rating"];
+        };
+        Ratings: {
+            /** @description The best 50 by rating, among players with at least one rated duel; banned players are left out. */
+            top: components["schemas"]["RatingRow"][];
+            /** @description The caller's own row (also when outside the top); absent for a guest or before the first rated duel. */
+            you?: components["schemas"]["RatingRow"];
+        };
+        /**
+         * @description A room the queue made (`/v1/match`): two strangers, a duel that starts at once. Nobody
+         *     hosts it: no rules, no invite, no kick, no "start again"; rounds go on by themselves. At
+         *     the end each player looks for a new stranger on their own.
+         */
+        RoomStranger: {
+            kind: components["schemas"]["MatchKind"];
+            /** @description `fun`: the place both picked (the room's map). */
+            place?: string;
+        };
+        DuelRating: {
+            /** Format: uuid */
+            player: string;
+            before: number;
+            after: number;
+        };
+        /**
          * @description A duel (P1111 5.1, GeoGuessr's way). Both start with `start` health. After each round the
          *     lower score loses (higher − lower) × the higher scorer's own multiplier, rounded; a tie
          *     hurts nobody. Every round won, and a tie for both, adds 0.5 to the multiplier (×1 at
@@ -2195,6 +2303,8 @@ export interface components {
             winner?: string;
             /** @description The outcome is decided. This can be true during the deciding round’s `result`. Use `phase` to choose the screen. */
             over?: boolean;
+            /** @description A rated duel (`RoomState.stranger.kind` rated), once it is over: both players' ratings before and after. */
+            ratings?: components["schemas"]["DuelRating"][];
         };
         DuelSide: {
             /** Format: uuid */
@@ -2265,6 +2375,7 @@ export interface components {
             rules: components["schemas"]["Rules"];
             /** @description Games started in this room. */
             games: number;
+            stranger?: components["schemas"]["RoomStranger"];
             /**
              * Format: uuid
              * @description The room's current (or last) game, as `Game.room.id`.
@@ -4302,6 +4413,74 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    findMatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Still looking, or matched */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchStatus"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+        };
+    };
+    leaveMatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Out of every queue */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    getRatings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The table */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ratings"];
+                };
+            };
         };
     };
     listQuizzes: {

@@ -50,6 +50,8 @@
 	import DuelSwitch from '#lib/game/duel/DuelSwitch.svelte';
 	import DuelHud from '#lib/game/duel/DuelHud.svelte';
 	import DuelBand from '#lib/game/duel/DuelBand.svelte';
+	import { account, loadConfig } from '#lib/account.svelte.js';
+	import { searchUrl } from '#lib/game/duel/match.js';
 	import DuelEnd from '#lib/game/duel/DuelEnd.svelte';
 	import type { BarSide } from '#lib/game/duel/HealthBar.svelte';
 	import {
@@ -94,7 +96,7 @@
 	// a race needs a friend in (P1111 3.6): alone, the host's start key is dimmed and inert
 	const raceAlone = $derived(!!st?.quiz && players.filter((p) => !p.left).length < 2);
 	const me = $derived(players.find((p) => p.id === st?.you));
-	const isHost = $derived(!!st && st.joined && st.host === st.you);
+	const isHost = $derived(!!st && !st.stranger && st.joined && st.host === st.you);
 	const colorOf = (id: string) => playerColor(players.findIndex((p) => p.id === id));
 	const nameOf = (id: string) => players.find((p) => p.id === id);
 	const roomUrl = $derived(`${location.origin}/room/${code}`);
@@ -141,7 +143,7 @@
 
 	// the lobby keeps the tab bar; the Do‘stlar badge counts this room's players as they come
 	$effect(() => {
-		if (st?.phase !== 'lobby' || link?.gone) return;
+		if (st?.phase !== 'lobby' || st.stranger || link?.gone) return;
 		setRoomLobby({
 			code: roomCode,
 			players: st.joined ? players.filter((p) => !p.left).length : undefined
@@ -151,7 +153,7 @@
 
 	$effect(() => {
 		if (link?.gone || loadError === 'err_no_room') forgetRoom(roomCode);
-		else if (st?.joined && !st.blocked && !leaving && !remembered) {
+		else if (st?.joined && !st.stranger && !st.blocked && !leaving && !remembered) {
 			rememberRoom(roomCode);
 			remembered = true;
 		}
@@ -167,6 +169,18 @@
 			if (!mounted) return;
 			const state = await l.load();
 			if (!mounted || link !== l) return;
+			if (state.stranger) {
+				const config = await loadConfig();
+				if (!mounted || link !== l) return;
+				if (!config) {
+					loadError = 'err_network';
+					return;
+				}
+				if (!config.strangers) {
+					void goto('/', { replaceState: true });
+					return;
+				}
+			}
 			if (state.blocked) l.gone = state.blocked as typeof l.gone;
 			else l.connect();
 		} catch (e) {
@@ -190,7 +204,10 @@
 	});
 
 	$effect(() => {
-		if (link?.gone === 'left' && !leaving) goto('/');
+		if (leaving) return;
+		if (link?.gone === 'left') goto('/');
+		if (link?.gone === 'closed' && st?.stranger && st.phase === 'lobby')
+			goto(searchUrl(st.stranger) + '&missed=1', { replaceState: true });
 	});
 
 	// ---------- a round ----------
@@ -205,7 +222,7 @@
 
 	$effect(() => {
 		const rd = round;
-		if (!rd || !st?.joined) return;
+		if (!rd || !st?.joined || !rv) return;
 		const key = `${rd.n}:${rd.swap}`;
 		if (key !== opened) {
 			opened = key;
@@ -478,8 +495,13 @@
 		const sides = st.duel.sides.length >= 2 ? st.duel.sides : st.results.at(-1)?.duel?.sides;
 		const pair = sides ? duelPair(sides, st.you) : null;
 		if (!pair) return null;
+		const ratings = st.stranger?.kind === 'rated' ? st.duel.ratings : undefined;
+		const endBar = (side: DuelSide) => ({
+			...barOf(side),
+			rating: ratings?.find((r) => r.player === side.player)
+		});
 		return {
-			pair: [barOf(pair[0]), barOf(pair[1])] as [BarSide, BarSide],
+			pair: [endBar(pair[0]), endBar(pair[1])] as const,
 			outcome: duelOutcome(st.duel, st.you),
 			winner: st.duel.winner ? duelPlayer(st.duel.winner) : undefined,
 			rows: duelRows(st.results, [pair[0].player, pair[1].player])
@@ -656,17 +678,25 @@
 		}
 	}
 
-	async function leave() {
+	function leave() {
+		return leaveTo('/');
+	}
+
+	async function leaveTo(destination: string) {
 		if (leaving) return;
 		leaving = true;
 		forgetRoom(code);
 		try {
 			await send(api().POST('/v1/rooms/{code}/leave', { params: { path: { code } } }));
 		} catch {
-			/* gone anyway */
+			if (destination !== '/') {
+				leaving = false;
+				showToast(t('err_network'));
+				return;
+			}
 		}
 		link?.stop();
-		if (mounted) goto('/');
+		if (mounted) goto(destination);
 	}
 
 	// ---------- inviting ----------
@@ -819,6 +849,10 @@
 			{/if}
 		</div>
 	</main>
+{:else if st?.stranger && !account.config?.strangers}
+	<Loader text={t('connecting')} />
+{:else if st?.stranger && st.phase === 'lobby'}
+	<Loader text={t('matchJoining')} />
 {:else if !st || (!st.joined && st.phase !== 'lobby')}
 	<Loader text={t('connecting')} />
 {:else if st.phase === 'lobby'}
@@ -1152,7 +1186,7 @@
 							<span class="lbl">{gameOver ? t('finish') : t('next')}</span>
 							<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
 						</button>
-					{:else}
+					{:else if !st.stranger}
 						<p class="wait"><span class="spinner"></span>{t('waitHostNext')}</p>
 					{/if}
 					{#if isHost && !st.rules.rounds && !st.duel}
@@ -1175,6 +1209,7 @@
 							pair={duelEnd.pair}
 							outcome={duelEnd.outcome}
 							winner={duelEnd.winner}
+							opponent={st.stranger ? duelEnd.pair[1].player?.id : undefined}
 							rows={duelEnd.rows}
 							start={st.duel?.start ?? 0}
 							{map}
@@ -1347,7 +1382,12 @@
 
 {#snippet endActions(shareKey: Snippet)}
 	<div class="end-actions">
-		{#if isHost}
+		{#if st?.stranger}
+			{@const next = searchUrl(st.stranger)}
+			<button class="btn btn-primary again" onclick={() => leaveTo(next)}
+				><span class="lbl">{t('newOpponent')}</span></button
+			>
+		{:else if isHost}
 			<button
 				class="btn again"
 				class:btn-primary={!raceAlone && !duelShort}
