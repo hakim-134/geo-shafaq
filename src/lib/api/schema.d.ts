@@ -1823,8 +1823,6 @@ export interface components {
             rules: components["schemas"]["Rules"];
             /** @description The players' providers with panoramas in this map. Test providers are never listed and never counted in `panoramas` or `groups`. */
             providers: string[];
-            /** @description The place's outline as a small SVG (maps of one place only). */
-            outline?: string;
             /** @description The slugs of the places the map is made of (the place map marks them). */
             places?: string[];
             /**
@@ -1890,8 +1888,6 @@ export interface components {
             kind: "country" | "region" | "district" | "city";
             name: components["schemas"]["Text"];
             map: string;
-            /** @description The outline as a small SVG. */
-            outline: string;
             /** @description Active panoramas, on the players' providers. */
             panoramas: number;
             /** @description Places inside it that have panoramas (the picker can go deeper). */
@@ -1911,8 +1907,6 @@ export interface components {
             geometry: {
                 [key: string]: unknown;
             };
-            /** @description The same shape as a small SVG. */
-            outline: string;
         };
         PlaceMap: {
             /** @description The world's drawings only (P1111 3.4): land drawn plain under the shapes, never a place to tap or ask: on the world, land in no continent's quiz (Greenland, Western Sahara, the dependencies); on a continent, every other piece of land in its frame (the neighbouring continents, territories no country's), clipped to the frame. */

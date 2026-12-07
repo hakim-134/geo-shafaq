@@ -15,6 +15,13 @@
 
 	type Card = Schemas['PlaceCard'];
 	let { place, onclose }: { place: Card | null; onclose: () => void } = $props();
+	// the sheet slides away after `place` is gone: it keeps showing the last card, never null
+	// (reading null here broke the whole page, and the next one came up blank)
+	let last: Card | null = null;
+	const card = $derived(place ?? last);
+	$effect(() => {
+		if (place) last = place;
+	});
 
 	let streets = $state<Schemas['MyStreet'][] | null>(null);
 	let failed = $state(false);
@@ -61,13 +68,13 @@
 </script>
 
 <Sheet open={!!place} {onclose} title={place ? tx(place.name) : ''}>
-	{#if place}
+	{#if card}
 		<div class="top">
-			<span class="face"><PlaceInParent place={place.slug} on="panel" /></span>
+			<span class="face"><PlaceInParent place={card.slug} on="panel" /></span>
 			{#if fresh}
 				<p class="first">{t('districtEmpty')}</p>
 			{:else}
-				<Progress progress={place.progress} wide />
+				<Progress progress={card.progress} wide />
 			{/if}
 		</div>
 		{#if fresh}

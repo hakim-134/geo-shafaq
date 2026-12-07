@@ -19,7 +19,9 @@
 // Europe's flag keys, then a timed Africa quiz), photo (crop a photo → profile → room and both
 // podiums → a guest's camera and report sheet → back to an emoji), duel (the host turns on "Duel" in
 // Do‘stlar, a friend comes by the link, rounds until a health is gone: the bars, the 15 s clock, the
-// hit band, one round the friend skips, the end on both phones, a round row, "Yana duel").
+// hit band, one round the friend skips, the end on both phones, a round row, "Yana duel"),
+// strangers (two accounts: "Notanish bilan duel" → "Reyting uchun", they find each other, duel to
+// the end, both ratings move, Profil's row and the table; then one alone: "Shunchaki", nobody).
 //
 // Chrome runs headless with --disable-gpu (local.md §3) and a throwaway profile deleted at the
 // end, so the demo switch never reaches the owner's own Chrome. Screenshots, steps.json (the
@@ -191,7 +193,8 @@ class Player {
 
 	/** A player's tap: a touch on a phone, a click on a laptop. */
 	async tap(el: ElementHandle<Element>) {
-		await el.scrollIntoView();
+		// to the middle of the screen: at an edge the fixed tab bar or keys would take the tap
+		await el.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'nearest' }));
 		const box = await el.boundingBox();
 		if (!box) throw new Error('nothing to tap: the element is not on screen');
 		await this.tapAt(box.x + box.width / 2, box.y + box.height / 2);
@@ -1211,7 +1214,11 @@ async function shop(browser: Browser, view: View, dir: string) {
 	await sleep(800);
 	await host.shot(J, 'wallet', 'how it is earned, where it came from');
 	await host.tap(await host.findText(/Profil$/i));
+	// Profil first: the wallet's own "Do‘kon" would be tapped as the page leaves
+	await host.page.waitForFunction(() => location.pathname === '/me', { timeout: 10000 });
+	await sleep(600);
 	await host.tap(await host.findText(/^Do‘kon$/i));
+	await host.page.waitForFunction(() => location.pathname === '/shop', { timeout: 10000 });
 	await sleep(1000);
 	await host.shot(J, 'shop', 'the shop: fixed prices');
 	const tile = async (name: string, section: number) => {
@@ -3104,7 +3111,7 @@ const JOURNEYS = {
 	race
 } as const;
 
-// Every journey makes new guests, and the API allows 30 an hour per address: a full run makes
+// Every journey makes new guests, and the API allows 120 an hour per address: a full run makes
 // more. On this laptop the limit is cleared first (Redis database 1, local.md §3).
 function clearGuestLimit() {
 	try {
