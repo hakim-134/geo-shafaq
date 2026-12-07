@@ -482,6 +482,9 @@ const uz = {
 	duelVictory: 'G‘ALABA!',
 	duelThisTime: 'Bu safar {name}',
 	duelDraw: 'Durang',
+	shareDuelWin: 'GeoShafaq duelida g‘alaba qozondim!',
+	shareDuelOther: 'GeoShafaq duelida bu safar raqibim yutdi.',
+	shareDuelDraw: 'GeoShafaq duelida durang o‘ynadik.',
 	duelAgain: 'Yana duel'
 };
 
@@ -955,6 +958,9 @@ const en: Dict = {
 	duelVictory: 'VICTORY!',
 	duelThisTime: 'This time it’s {name}',
 	duelDraw: 'Draw',
+	shareDuelWin: 'I won a duel on GeoShafaq!',
+	shareDuelOther: 'My opponent won our GeoShafaq duel.',
+	shareDuelDraw: 'Our GeoShafaq duel ended in a draw.',
 	duelAgain: 'Duel again'
 };
 
@@ -1426,6 +1432,9 @@ const ru: Dict = {
 	duelVictory: 'ПОБЕДА!',
 	duelThisTime: 'В этот раз {name}',
 	duelDraw: 'Ничья',
+	shareDuelWin: 'Победа в дуэли GeoShafaq за мной!',
+	shareDuelOther: 'В этот раз победа в дуэли GeoShafaq за соперником.',
+	shareDuelDraw: 'Мы сыграли вничью в дуэли GeoShafaq.',
 	duelAgain: 'Ещё дуэль'
 };
 

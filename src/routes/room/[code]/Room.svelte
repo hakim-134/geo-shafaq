@@ -103,10 +103,17 @@
 	// The room plays one against one: its own screens (src/lib/game/duel/) over the street
 	// rounds, which stay the room's own. A duel needs exactly two players in the room.
 	const duel = $derived(st?.duel);
+	// The server can drop a player from the roster while the other phone still shows the duel.
+	const duelPlayers = new Map<string, RoomPlayer>();
+	$effect(() => {
+		if (!duel || st?.phase === 'lobby') duelPlayers.clear();
+		if (duel) for (const player of players) duelPlayers.set(player.id, player);
+	});
+	const duelPlayer = (id: string) => nameOf(id) ?? duelPlayers.get(id);
 	const present = $derived(players.filter((p) => !p.left).length);
 	const duelShort = $derived(!!duel && present !== 2);
 	const barOf = (s: DuelSide): BarSide => ({
-		player: nameOf(s.player),
+		player: duelPlayer(s.player),
 		health: s.health,
 		multiplier: s.multiplier,
 		ring: colorOf(s.player),
@@ -427,6 +434,8 @@
 		[...players].sort((a, b) => b.total - a.total || Number(a.left) - Number(b.left))
 	);
 	let finalPick = $state<number | null>(null);
+	// Uzbekistan with a degree of margin for guesses just across the border.
+	const duelGuessBox: BBox = [54.9, 36.1, 74.2, 46.6];
 	const finalPairs = $derived<Pair[]>(
 		(st?.results ?? [])
 			.filter((r, i) => finalPick === null || i === finalPick)
@@ -472,7 +481,7 @@
 		return {
 			pair: [barOf(pair[0]), barOf(pair[1])] as [BarSide, BarSide],
 			outcome: duelOutcome(st.duel, st.you),
-			winner: st.duel.winner ? nameOf(st.duel.winner) : undefined,
+			winner: st.duel.winner ? duelPlayer(st.duel.winner) : undefined,
 			rows: duelRows(st.results, [pair[0].player, pair[1].player])
 		};
 	});
@@ -720,8 +729,30 @@
 
 	// after a game: a challenge's link to its streets, with everyone here on its leaderboard
 	let inviting = $state(false);
+	function resultShareText(state: RoomState) {
+		if (state.duel) {
+			const keys = { win: 'shareDuelWin', other: 'shareDuelOther', draw: 'shareDuelDraw' } as const;
+			return t(keys[duelOutcome(state.duel, state.you)]);
+		}
+		const place = standings.findIndex((p) => p.id === state.you) + 1;
+		const squares = state.results
+			.map((r) => r.scores.find((x) => x.player === state.you)?.score ?? 0)
+			.map(roundMark)
+			.join('');
+		return [
+			t('shareRoomText', {
+				map: tx(state.map.name),
+				place,
+				n: players.length,
+				score: fmtNum(me?.total ?? 0)
+			}),
+			squares
+		].join('\n');
+	}
+
 	async function shareResults() {
 		if (!st?.yourGame || inviting) return;
+		const text = resultShareText(st);
 		inviting = true;
 		let url = '';
 		try {
@@ -731,23 +762,7 @@
 		}
 		inviting = false;
 		if (!url) return;
-		const place = standings.findIndex((p) => p.id === st?.you) + 1;
-		const squares = st.results
-			.map((r) => r.scores.find((x) => x.player === st?.you)?.score ?? 0)
-			.map(roundMark)
-			.join('');
-		const share = {
-			url,
-			text: [
-				t('shareRoomText', {
-					map: tx(st.map.name),
-					place,
-					n: players.length,
-					score: fmtNum(me?.total ?? 0)
-				}),
-				squares
-			].join('\n')
-		};
+		const share = { url, text };
 		if (!(await nativeShare(share))) sharing = { share, title: t('challengeFriend') };
 	}
 
@@ -1152,8 +1167,8 @@
 		{/if}
 
 		{#if st.phase === 'final'}
-			<RoomEndLayout short={!!duelEnd}>
-				{#snippet body()}
+			<RoomEndLayout duel={!!duelEnd}>
+				{#snippet body(map)}
 					{#if duelEnd}
 						<!-- a duel's end in place of the podium (P1111 5.1) -->
 						<DuelEnd
@@ -1162,6 +1177,7 @@
 							winner={duelEnd.winner}
 							rows={duelEnd.rows}
 							start={st.duel?.start ?? 0}
+							{map}
 							bind:pick={finalPick}
 						/>
 					{:else}
@@ -1180,6 +1196,8 @@
 						bbox={st.map.bbox as BBox}
 						layer={savedLayer()}
 						pairs={finalPairs}
+						guessBounds={duelEnd ? duelGuessBox : undefined}
+						smooth={!!duelEnd}
 					/>{/snippet}
 				{#snippet actions()}
 					{#snippet shareKey()}

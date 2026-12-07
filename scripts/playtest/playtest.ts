@@ -717,8 +717,8 @@ async function room(browser: Browser, view: View, dir: string) {
 }
 
 // A duel: two players, 6 000 health each. The host is close, the friend far (his guess is sent to
-// the other side of the world), so the friend's health falls; one middle round the friend does not
-// guess and the 15 s deadline passes.
+// the other side of the world), so the friend's health falls; in round 2 (round 1 can't end it:
+// at most 5 000 of 6 000) the friend does not guess and the 15 s deadline passes.
 async function duel(browser: Browser, view: View, dir: string) {
 	const J = 'duel';
 	const host = new Player(view, 'host', dir);
@@ -788,7 +788,7 @@ async function duel(browser: Browser, view: View, dir: string) {
 		await host.guess(0, 0);
 		await sleep(900);
 		if (n === 1) await friend.shot(J, 'round-1-clock', 'the 15 pill and the red edges');
-		if (n === 3) {
+		if (n === 2) {
 			skipped = true;
 			await sleep(9000);
 			await friend.shot(J, 'deadline', 'the friend did not guess: the last seconds');
@@ -805,10 +805,10 @@ async function duel(browser: Browser, view: View, dir: string) {
 			const shown = Date.now();
 			await sleep(400);
 			await host.shot(J, 'result-1-count', 'about 0.5 s: the scores counting');
-			// the friend (far away) takes round 1's hit: at about 3 s the red edges pulse on his
-			// phone and the piece his bar lost flashes red
-			await sleep(Math.max(0, shown + 2950 - Date.now()));
-			await friend.shot(J, 'result-1-hit-friend', 'about 3 s: the hit lands on his own bar');
+			// the friend (far away) takes round 1's hit: from about 2.9 s the red edges beat on
+			// his phone and the piece his bar lost flashes red
+			await sleep(Math.max(0, shown + 3450 - Date.now()));
+			await friend.shot(J, 'result-1-hit-friend', 'about 3.5 s: the hit lands on his own bar');
 			await sleep(Math.max(0, shown + 4000 - Date.now()));
 			await host.shot(J, 'result-1-hit', 'about 4 s: the hit landed, the bar down');
 		} else await sleep(3500);
@@ -839,10 +839,37 @@ async function duel(browser: Browser, view: View, dir: string) {
 	}
 	await Promise.all(all.map((p) => p.find('.duel-end', 15000)));
 	await sleep(2500);
+	async function checkEndMap(p: Player, shot: string) {
+		if (!view.phone) return;
+		const visible = await p.page.evaluate(() => {
+			const map = document.querySelector('.end .result-map')?.getBoundingClientRect();
+			const keys = document.querySelector('.end-actions')?.getBoundingClientRect();
+			return (
+				map &&
+				keys &&
+				map.height >= 250 &&
+				map.top >= 0 &&
+				map.left >= 0 &&
+				map.right <= innerWidth &&
+				map.bottom <= Math.min(keys.top, innerHeight)
+			);
+		});
+		if (!visible)
+			problems.push(
+				`${view.name} duel ${shot}: rounds map is short or outside the space above the keys`
+			);
+	}
+	await checkEndMap(host, 'end-winner');
+	await checkEndMap(friend, 'end-other');
 	await host.shot(J, 'end-winner');
 	await friend.shot(J, 'end-other');
-	await friend.tap(await friend.find('.duel-end .row'));
+	const row = await friend.find('.duel-end .row');
+	if (view.phone) await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	await friend.tap(row);
 	await sleep(1200);
+	if (!(await row.evaluate((el) => el.getAttribute('aria-pressed') === 'true')))
+		problems.push(`${view.name} duel end-row: the tapped round was not selected`);
+	await checkEndMap(friend, 'end-row');
 	await friend.shot(J, 'end-row', 'a round row tapped');
 	await host.tap(await host.find('.again:not([disabled])'));
 	await Promise.all(all.map((p) => p.roundReady()));

@@ -85,6 +85,7 @@
 		if (loser === null) {
 			at(1930, () => {
 				phase = 'hit';
+				landed = true; // nobody is hurt, but both multipliers go up with the burst
 				sfxPin();
 			});
 			at(2600, () => (phase = 'done'));
@@ -188,10 +189,21 @@
 			inset 0 0 90px 18px var(--red-glow),
 			inset 0 0 0 3px color-mix(in srgb, var(--red) 55%, transparent);
 		opacity: 0;
-		animation: hurt-pulse 0.6s ease-out;
+		animation: hurt-pulse 1.5s ease-out both;
 	}
+	/* as strong as the clock's last seconds: a heartbeat, two quick beats, held a moment, gone */
 	@keyframes hurt-pulse {
-		25% {
+		0% {
+			opacity: 0;
+		}
+		10% {
+			opacity: 1;
+		}
+		22% {
+			opacity: 0.7;
+		}
+		34%,
+		68% {
 			opacity: 1;
 		}
 		100% {

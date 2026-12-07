@@ -2193,7 +2193,7 @@ export interface components {
              * @description Set when it is over; absent on a draw or while it goes on.
              */
             winner?: string;
-            /** @description The duel has ended (phase `final`). */
+            /** @description The outcome is decided. This can be true during the deciding round’s `result`. Use `phase` to choose the screen. */
             over?: boolean;
         };
         DuelSide: {
@@ -2323,7 +2323,7 @@ export interface components {
             view: components["schemas"]["PanoView"];
             /** @description Someone's viewer opened it; the clock runs. */
             shown: boolean;
-            /** @description In a duel: absent until the first guess, then the other player's 15 s. */
+            /** @description In a duel, time remaining until the earlier applicable deadline: the room’s time limit or 15 s after the first guess. A room with a time limit can show this before either player guesses. */
             remainingMs?: number;
             /** @description The caller's hints in this round. */
             hints: components["schemas"]["Hint"][];

@@ -4,6 +4,7 @@
 	// never a red "you lost". A draw: both faces, "Durang". Under the words the two health bars
 	// as the duel left them (the round's own bars), then the duel round by round: score · hit ·
 	// score, the hit pointing at whom it hit; a tap on a round shows it alone on the map.
+	import type { Snippet } from 'svelte';
 	import type { RoomPlayer } from '#lib/api/client.js';
 	import Face from '#lib/components/Face.svelte';
 	import Confetti from '../Confetti.svelte';
@@ -19,9 +20,10 @@
 		winner?: RoomPlayer;
 		rows: DuelRow[];
 		start: number; // the health each began with
+		map?: Snippet; // a phone keeps the map in reach above the rounds
 		pick?: number | null; // the round shown alone on the map (its index)
 	}
-	let { pair, outcome, winner, rows, start, pick = $bindable(null) }: Props = $props();
+	let { pair, outcome, winner, rows, start, map, pick = $bindable(null) }: Props = $props();
 
 	let party = $state(false);
 	$effect(() => {
@@ -67,6 +69,7 @@
 		</div>
 	</div>
 
+	{@render map?.()}
 	<section class="rounds">
 		<h2 class="section-title">{t('rounds')}</h2>
 		<div class="panel-list list">
@@ -345,6 +348,28 @@
 		font-size: 20px;
 		font-weight: 800;
 		color: var(--ink-3);
+	}
+	/* On short phones the face and title share a line so the full map clears the keys. */
+	@media (max-width: 760px) and (max-height: 800px) {
+		.hero {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			gap: 10px 16px;
+			padding-top: 10px;
+		}
+		.faces :global(.avatar),
+		.faces.two :global(.avatar) {
+			width: 64px;
+			height: 64px;
+			font-size: 36px;
+		}
+		h1,
+		h1.victory {
+			font-size: 28px;
+		}
+		.bars {
+			grid-column: 1 / -1;
+		}
 	}
 	@media (min-width: 761px) {
 		h1 {

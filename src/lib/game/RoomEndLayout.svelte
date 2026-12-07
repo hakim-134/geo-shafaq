@@ -1,19 +1,34 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	// short: the body is short (a duel's end): on a phone the map follows it at once, 300 px
-	// tall, instead of waiting under the keys
+	import { MediaQuery } from 'svelte/reactivity';
 	let {
 		body,
 		side,
 		actions,
 		race = false,
-		short = false
-	}: { body: Snippet; side: Snippet; actions: Snippet; race?: boolean; short?: boolean } = $props();
+		duel = false
+	}: {
+		body: Snippet<[map?: Snippet]>;
+		side: Snippet;
+		actions: Snippet;
+		race?: boolean;
+		duel?: boolean;
+	} = $props();
+	const phone = new MediaQuery('(max-width: 760px)');
+	const inlineMap = $derived(duel && phone.current);
 </script>
 
-<div class="end" class:race class:short>
-	<div class="end-body">{@render body()}</div>
-	<div class={race ? 'end-review' : 'end-map'}>{@render side()}</div>
+{#snippet map()}
+	<div class="end-map">{@render side()}</div>
+{/snippet}
+
+<div class="end" class:race class:duel>
+	<div class="end-body">{@render body(inlineMap ? map : undefined)}</div>
+	{#if race}
+		<div class="end-review">{@render side()}</div>
+	{:else if !inlineMap}
+		{@render map()}
+	{/if}
 	{@render actions()}
 </div>
 
@@ -115,7 +130,8 @@
 			mask-image: none;
 		}
 		/* a race's end: the questions follow the podium, the page scrolls as the streets' does */
-		.end.race .end-body {
+		.end.race .end-body,
+		.end.duel .end-body {
 			min-height: 0;
 		}
 		.end-review {
@@ -128,12 +144,12 @@
 			height: 52dvh;
 			margin: 18px 16px 4px;
 		}
-		.end.short .end-body {
-			min-height: 0;
-		}
-		.end.short .end-map {
-			height: 300px;
-			margin-top: 6px;
+		.end.duel .end-map {
+			position: sticky;
+			top: 8px;
+			z-index: 1;
+			height: min(300px, 40dvh);
+			margin: 0;
 		}
 	}
 </style>

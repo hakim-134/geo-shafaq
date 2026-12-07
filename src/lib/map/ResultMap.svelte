@@ -50,12 +50,24 @@
 		pairs: Pair[];
 		bbox: BBox;
 		layer: Layer; // the look the player chose on the guess map
+		guessBounds?: BBox; // frame guesses inside this box; use the box itself for an empty result
+		smooth?: boolean; // animate a change of rounds
 		reveal?: boolean;
 		crowd?: number; // the average distance of the round's guesses, km
 		onlanded?: () => void;
 		overlay?: Snippet<[BadgeFrame]>;
 	}
-	let { pairs, bbox, layer, reveal = false, crowd, onlanded, overlay }: Props = $props();
+	let {
+		pairs,
+		bbox,
+		layer,
+		guessBounds,
+		smooth = false,
+		reveal = false,
+		crowd,
+		onlanded,
+		overlay
+	}: Props = $props();
 
 	let el: HTMLDivElement;
 	let map = $state<YMap | null>(null);
@@ -136,16 +148,30 @@
 
 	// What the map frames: the round's points, clear of what lies over the map's edges.
 	let framed: LatLon[] = [];
-	function frame(m: YMap) {
-		const points = framed;
+	function frameGuess({ lat, lon }: LatLon) {
+		if (!guessBounds) return true;
+		const [west, south, east, north] = guessBounds;
+		return lon >= west && lon <= east && lat >= south && lat <= north;
+	}
+
+	function frame(m: YMap, animate = false) {
 		m.container.fitToViewport();
-		if (points.length === 1) m.setCenter([points[0].lat, points[0].lon], 15);
-		else if (points.length)
+		const box = framed.length ? boxOf(framed) : guessBounds;
+		if (!box) return;
+		const motion =
+			animate && !matchMedia('(prefers-reduced-motion: reduce)').matches ? { duration: 400 } : {};
+		// Two players can share a flag with neither guess in the frame.
+		if (framed.length === 1 || (guessBounds && box[0] === box[2] && box[1] === box[3]))
+			m.setCenter([box[1], box[0]], 15, motion);
+		else
 			// any zoom, not only whole steps: the flags fill the map, on a phone too. The
 			// margins: Yandex's box and the flags' poles above the points, the key and the logo
 			// under them; less on a short map (a result on a phone), or the pins pile up
-			m.setBounds(bounds(boxOf(points)), {
-				zoomMargin: m.container.getSize()[1] < 400 ? [64, 44, 66, 44] : [104, 56, 84, 56],
+			m.setBounds(bounds(box), {
+				...motion,
+				// (a duel's end map: more on top, or a round's flag hides under "Xaritada ochish")
+				zoomMargin:
+					m.container.getSize()[1] < 400 ? [guessBounds ? 96 : 64, 44, 66, 44] : [104, 56, 84, 56],
 				preciseZoom: true,
 				checkZoomRange: true
 			});
@@ -180,8 +206,9 @@
 		if (!m) return;
 		// the same points again (a room's state comes again on a pause, a ring tick): what is
 		// drawn stays, and a reveal under way plays on to its flag
-		const key = JSON.stringify(list) + reveal + ringKm;
+		const key = JSON.stringify([list, reveal, ringKm, guessBounds]);
 		if (key === drawnKey) return;
+		const animate = smooth && !!drawnKey;
 		drawnKey = key;
 		const mine = ++run;
 		for (const o of drawn) m.geoObjects.remove(o);
@@ -191,14 +218,18 @@
 			m.geoObjects.add(o);
 			drawn.push(o);
 		};
-		const points: LatLon[] = list.flatMap((p) => (p.guess ? [p.actual, p.guess] : [p.actual]));
+		const points: LatLon[] = [];
+		for (const { actual, guess } of list) {
+			points.push(actual);
+			if (guess && frameGuess(guess)) points.push(guess);
+		}
 		if (ringKm != null && list.length && ringFits(list, ringKm)) {
 			const [w, s, e, n] = circleBox(list[0].actual, ringKm);
 			points.push({ lat: s, lon: w }, { lat: n, lon: e });
 		}
 
 		framed = points;
-		frame(m);
+		frame(m, animate);
 
 		if (reveal && list.length) {
 			revealPairs(m, list, ringKm, add, () => mine === run);
