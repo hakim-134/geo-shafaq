@@ -16,8 +16,8 @@
      lettering   .d (leaning display letters)  .float (a title floating on the ground)
                  .kick-tag (the small gold tag over a title)  .section-title (a heading)
      keys        .btn + .btn-primary (THE one key)  .btn-chip (quiet, on the ground)
-                 .btn-ghost (quiet, on a panel)  .btn-danger (leave, remove; + .sure when it
-                 matters)  .btn-sky (a second strong key, rare)  .btn-telegram (Telegram's own)
+                 .btn-ghost (quiet, on a panel)  .btn-danger (leave, remove)  .btn-sky (a second
+                 strong key, rare)  .btn-telegram (Telegram's own)
                  .link-btn (a word that acts)  .icon-btn (a square quiet key with an icon)
                  .chip (a quiet small button on the ground: colours only)  .cap (a capsule
                  over the panorama)
@@ -25,7 +25,7 @@
                  milk of a component's own: the text tokens below switch to ink inside it)
                  .stats (two to four big numbers with small labels)  .empty-state
      forms       .field-label  .field-note  .field (a text input)  .segmented (one of a few)
-                 .toggle (on / off: a checkbox)  .slider (a range)
+                 .toggle (on / off: a checkbox)
      small       .avatar (emoji or .avatar-photo) and its frames  .spinner  .toast
    ========================================================================================== */
 
@@ -70,7 +70,6 @@
 	--kick-a: #ffe08a; /* the small gold tag over a title */
 	--kick-b: #f4b92e;
 	--kick-ink: #3a2600;
-	--plaque-seam: #f4b92e;
 
 	/* ---------- by day ---------- */
 	--cap-bg: rgba(4, 40, 47, 0.86);
@@ -91,12 +90,10 @@
 	--tile-a: #fffdf4; /* the map's parts */
 	--tile-b: #f4e8cc;
 	--tile-lit: #fffdf4;
-	--tile-quiet: color-mix(in srgb, var(--tile-b) 68%, var(--ground-top)); /* no panoramas yet */
 	--seam: rgba(10, 96, 108, 0.55);
 	--map-glow: rgba(3, 45, 52, 0.38);
 	--map-shadow: rgba(3, 45, 52, 0.38);
 	--picked: #2457c5; /* blue (the wallet's tile) */
-	--picked-line: #163a8c;
 	/* the places picked to play, in the order picked: clear on the map's milk tiles, none of them
 	   gold (learned), green (the real place) or the ground's turquoise */
 	--pick-1: #2563d9; /* blue */
@@ -159,7 +156,6 @@
 	--map-glow: rgba(40, 200, 200, 0.22);
 	--map-shadow: rgba(0, 0, 0, 0.45);
 	--picked: #3f79e6;
-	--picked-line: #1e4fb0;
 	/* the night's tiles are a darker milk: the orange a little deeper, the navy a little lighter
 	   (a whole country picked stands on the night's ground) */
 	--pick-1: #2563d9;
@@ -504,25 +500,10 @@ a {
 	transform: scale(0.98);
 	box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--b-ink) 55%, transparent);
 }
-/* leaving, removing: red words on a quiet key until it matters; then .sure, a solid red key
-   (the second tap of "are you sure?") */
+/* leaving, removing: red words on a quiet key */
 .btn-danger {
 	--b-ink: var(--fg-danger);
 	box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fg-danger) 40%, transparent);
-}
-.btn-danger.sure {
-	--b-a: #ff5a6a;
-	--b-b: var(--red);
-	--b-c: #cc1c2e;
-	--b-ink: #fff;
-	--b-lip: #8e0a1a;
-	--b-text-shadow: 0 2px 0 rgba(110, 8, 20, 0.6);
-	background: linear-gradient(180deg, var(--b-a) 0%, var(--b-b) 48%, var(--b-c) 100%);
-	margin-bottom: 5px;
-	box-shadow:
-		inset 0 2px 0 rgba(255, 255, 255, 0.4),
-		0 5px 0 var(--b-lip),
-		0 12px 20px var(--b-glow);
 }
 .btn-chip:disabled,
 .btn-ghost:disabled,
@@ -830,50 +811,6 @@ a {
 .toggle:checked::before {
 	transform: translateX(22px);
 }
-/* a range: <input type="range" class="slider">, a gold knob on a quiet track */
-.slider {
-	appearance: none;
-	-webkit-appearance: none;
-	width: 100%;
-	height: 32px;
-	background: transparent;
-	cursor: pointer;
-}
-.slider::-webkit-slider-runnable-track {
-	height: 10px;
-	border-radius: 5px;
-	background: var(--quiet-bg);
-	box-shadow: inset 0 0 0 1.5px var(--quiet-line);
-}
-.slider::-moz-range-track {
-	height: 10px;
-	border-radius: 5px;
-	background: var(--quiet-bg);
-	box-shadow: inset 0 0 0 1.5px var(--quiet-line);
-}
-.slider::-webkit-slider-thumb {
-	-webkit-appearance: none;
-	width: 28px;
-	height: 28px;
-	margin-top: -9px;
-	border: none;
-	border-radius: 50%;
-	background: linear-gradient(180deg, var(--gold-hi), var(--gold));
-	box-shadow:
-		0 3px 0 var(--gold-lo),
-		0 4px 10px rgba(0, 0, 0, 0.2);
-}
-.slider::-moz-range-thumb {
-	width: 28px;
-	height: 28px;
-	border: none;
-	border-radius: 50%;
-	background: linear-gradient(180deg, var(--gold-hi), var(--gold));
-	box-shadow:
-		0 3px 0 var(--gold-lo),
-		0 4px 10px rgba(0, 0, 0, 0.2);
-}
-
 /* ---------- small shared parts ---------- */
 /* a face: a photo or its fallback emoji on a milk disc; its size is the screen's own */
 .avatar {

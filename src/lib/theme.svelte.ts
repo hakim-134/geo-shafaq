@@ -1,6 +1,6 @@
 // Light and dark. The saved choice wins; otherwise the phone's setting. app.html applies it
 // before the first paint, so there is no flash.
-import { load, save } from '#lib/storage.js';
+import { save } from '#lib/storage.js';
 
 type Theme = 'light' | 'dark';
 
@@ -24,5 +24,3 @@ export function setTheme(t: Theme) {
 }
 
 export const toggleTheme = () => setTheme(theme.value === 'dark' ? 'light' : 'dark');
-
-export const savedTheme = () => load('theme', '');

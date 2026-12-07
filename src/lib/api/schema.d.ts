@@ -1570,7 +1570,6 @@ export interface components {
         Stats: {
             games: number;
             best: number;
-            avgRound: number;
         };
         Me: {
             /** @description The player's Barg, the sum of their ledger. */
@@ -1645,16 +1644,9 @@ export interface components {
         };
         ProfileStats: {
             games: number;
-            rounds: number;
             best: number;
-            avgRound: number;
             /** @description Rounds scored 4 900 or more. */
             perfect: number;
-            /**
-             * Format: double
-             * @description All guesses' distances added up.
-             */
-            km: number;
         };
         StreetProgress: {
             /** @description Streets been on. */
