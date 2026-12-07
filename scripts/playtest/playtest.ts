@@ -1495,8 +1495,9 @@ async function strangers(browser: Browser, view: View, dir: string) {
 				els.map((el) => el.textContent?.replace(/\s/g, ''))
 			);
 			const expected = i === 0 ? '+' : '−';
-			const own = /^(\d+)\(([+−])(\d+)\)$/.exec(lines[0] ?? '');
-			const theirs = /^(\d+)\(([+−])(\d+)\)$/.exec(lines[1] ?? '');
+			// "Reyting 1 016 +16" under each bar
+			const own = /^\D*?(\d+)([+−])(\d+)$/.exec(lines[0] ?? '');
+			const theirs = /^\D*?(\d+)([+−])(\d+)$/.exec(lines[1] ?? '');
 			if (
 				lines.length !== 2 ||
 				!own ||

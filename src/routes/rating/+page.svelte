@@ -100,6 +100,10 @@
 		box-shadow: inset 4px 0 var(--gold);
 		background: var(--panel-2);
 	}
+	/* the face keeps its round ground on the highlighted row, a shade deeper */
+	.mine :global(.avatar) {
+		background: color-mix(in srgb, var(--panel-2) 88%, var(--ink));
+	}
 	.value {
 		font-size: 19px;
 		color: var(--gold-on-panel);

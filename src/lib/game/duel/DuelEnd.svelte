@@ -96,10 +96,11 @@
 					{@render profile(side.player, bar)}
 					{#if rating}
 						{@const change = rating.after - rating.before}
-						<p class="rating-change d" class:gain={change > 0}>
-							{fmtNum(rating.after)} ({change < 0 ? '−' : change > 0 ? '+' : ''}{fmtNum(
-								Math.abs(change)
-							)})
+						<!-- the rated duel's prize, named: "Reyting 1 016 +16"; a loss stays quiet, never red -->
+						<p class="rating-change" class:gain={change > 0}>
+							<span>{t('rating')}</span>
+							<b class="d">{fmtNum(rating.after)}</b>
+							{#if change}<em class="d">{change < 0 ? '−' : '+'}{fmtNum(Math.abs(change))}</em>{/if}
 						</p>
 					{/if}
 				</div>
@@ -172,12 +173,24 @@
 		min-width: 0;
 	}
 	.rating-change {
-		display: block;
-		margin-top: 4px;
-		color: var(--on-ground-3);
-		text-align: center;
+		display: flex;
+		justify-content: center;
+		align-items: baseline;
+		gap: 6px;
+		margin-top: 6px;
+		font-size: 14px;
+		color: var(--on-ground-2);
 	}
-	.rating-change.gain {
+	.rating-change b {
+		font-size: 18px;
+		color: var(--on-ground);
+	}
+	.rating-change em {
+		font-style: normal;
+		font-size: 15px;
+		color: var(--on-ground-3);
+	}
+	.rating-change.gain em {
 		color: var(--gold-text);
 	}
 	.duel-end {

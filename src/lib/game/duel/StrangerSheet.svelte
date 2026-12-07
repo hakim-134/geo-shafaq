@@ -42,7 +42,7 @@
 			<span
 				><strong>{t('ratedDuel')}</strong><small
 					>{t('wholeCountry')} · {session.me?.user.guest
-						? t('ratedSignIn')
+						? '🔒 ' + t('ratedLocked')
 						: t('rating') + ' ' + fmtNum(session.me?.user.rating?.value ?? 1000)}</small
 				></span
 			>

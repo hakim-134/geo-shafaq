@@ -12,7 +12,7 @@
 	import { fmtNum } from '#lib/format.js';
 
 	const copy = {
-		rated: { title: 'ratedSignIn', text: 'fairAccounts' },
+		rated: { title: 'ratedSignIn' }, // the title says it all
 		save: { title: 'signInTitle', text: 'signInText' },
 		link: { title: 'signInLinkTitle', text: 'signInLinkText' },
 		photo: { title: 'signInPhotoTitle', text: 'signInPhotoText' }
@@ -40,7 +40,8 @@
 </script>
 
 <Sheet open={account.open} onclose={closeSignIn} title={t(copy[account.reason].title)}>
-	<p class="lead">{t(copy[account.reason].text)}</p>
+	{@const c = copy[account.reason]}
+	{#if 'text' in c}<p class="lead">{t(c.text)}</p>{/if}
 
 	{#if !linked.has('telegram')}
 		<div class="way">

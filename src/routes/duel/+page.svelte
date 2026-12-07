@@ -4,8 +4,8 @@
 	import { account, loadConfig, openSignIn } from '#lib/account.svelte.js';
 	import { api, call, ApiError, type RoomPlayer, type Schemas } from '#lib/api/client.js';
 	import Face from '#lib/components/Face.svelte';
-	import { fmtClock } from '#lib/format.js';
-	import { t, type Key } from '#lib/i18n/index.svelte.js';
+	import { fmtClock, fmtNum } from '#lib/format.js';
+	import { t, tx, type Key } from '#lib/i18n/index.svelte.js';
 	import PlaceInParent from '#lib/maps/PlaceInParent.svelte';
 	import { COUNTRY } from '#lib/maps/picks.js';
 	import { testProviders } from '#lib/rules.js';
@@ -17,10 +17,34 @@
 	let others = $state<number>();
 	let found = $state(false);
 	let opponent = $state<RoomPlayer>();
+	let opponentRating = $state<number>();
 	let keepWaiting = $state(false);
 	let error = $state<Key>();
 	let attempt = $state(0);
 	const alone = $derived(!error && others === 0 && waited >= 15000 && !keepWaiting);
+
+	// what is being waited for, as the sheet's card said it: "Shunchaki · Toshkent ko‘chalari"
+	const fun = $derived(page.url.searchParams.get('kind') === 'fun');
+	const slug = $derived(fun ? page.url.searchParams.get('place') || COUNTRY : COUNTRY);
+	let chosen = $state<{ name: string; face?: string }>();
+	$effect(() => {
+		const s = slug;
+		chosen = undefined;
+		if (s === COUNTRY) return;
+		let live = true;
+		call(api().GET('/v1/maps/{slug}', { params: { path: { slug: s } } })).then(
+			(m) => {
+				if (live) chosen = { name: tx(m.name), face: m.face };
+			},
+			() => {}
+		);
+		return () => {
+			live = false;
+		};
+	});
+	const what = $derived(
+		(fun ? t('funDuel') : t('ratedDuel')) + ' · ' + (chosen?.name ?? t('wholeCountry'))
+	);
 
 	$effect(() => {
 		void attempt;
@@ -41,6 +65,7 @@
 		found = false;
 		waited = 0;
 		opponent = undefined;
+		opponentRating = undefined;
 		keepWaiting = false;
 		error = undefined;
 
@@ -62,12 +87,27 @@
 					sfxJoin();
 					void call(api().GET('/v1/rooms/{code}', { params: { path: { code } }, signal }))
 						.then((room) => {
-							if (!signal.aborted) opponent = room.players.find((p) => p.id !== room.you);
+							if (signal.aborted) return;
+							opponent = room.players.find((p) => p.id !== room.you);
+							// a rated duel: whom you meet is their name and their number
+							if (opponent && body.kind === 'rated')
+								void call(
+									api().GET('/v1/users/{userId}', {
+										params: { path: { userId: opponent.id } },
+										signal
+									})
+								).then(
+									(p) => {
+										if (!signal.aborted) opponentRating = p.user.rating?.value ?? 1000;
+									},
+									() => {}
+								);
 						})
 						.catch(() => {});
+					// long enough to read who it is
 					timer = setTimeout(
 						() => goto('/room/' + encodeURIComponent(code), { replaceState: true }),
-						800
+						1600
 					);
 					return;
 				}
@@ -141,18 +181,25 @@
 <svelte:head><title>{enabled ? t('strangerDuel') + ' — ' : ''}GeoShafaq</title></svelte:head>
 <main class="search">
 	{#if enabled}
-		<div class="land" aria-hidden="true"><PlaceInParent parent={COUNTRY} /></div>
+		<div class="land" class:place={!!chosen?.face} aria-hidden="true">
+			{#if chosen?.face}<PlaceInParent place={chosen.face} />{:else}<PlaceInParent
+					parent={COUNTRY}
+				/>{/if}
+		</div>
 		<section>
 			{#if page.url.searchParams.has('missed') && !found}<p>{t('matchMissed')}</p>{/if}
-			{#if found && opponent}<Face player={opponent} class="opponent" />{:else}<span
-					class="pulse"
-					class:still={found || !!error}
-					aria-hidden="true"
+			{#if found && opponent}<Face player={opponent} class="opponent" />
+				<p class="who">
+					<b>{opponent.name}</b>{#if opponentRating != null}<span class="d">
+							· {fmtNum(opponentRating)}</span
+						>{/if}
+				</p>{:else}<span class="pulse" class:still={found || !!error} aria-hidden="true"
 				></span>{/if}
 			<h1 class="d float" aria-live="polite">
 				{found ? t('matchFound') : error ? t(error) : alone ? t('matchAlone') : t('matchSearching')}
 			</h1>
 			{#if !found}
+				<p class="what">{what}</p>
 				<b class="clock d">{fmtClock(Math.floor(waited / 1000))}</b>
 				{#if others && !error}<p>{t('matchOthers', { n: others })}</p>{/if}
 				{#if alone}
@@ -194,6 +241,22 @@
 		pointer-events: none;
 		opacity: 0.13;
 		z-index: -1;
+	}
+	/* the chosen place's face shows a little more: it is what the player picked */
+	.land.place {
+		opacity: 0.22;
+	}
+	.who {
+		font-size: 18px;
+		color: var(--on-ground);
+	}
+	.who span {
+		margin-left: 0.3em;
+		color: var(--gold-text);
+	}
+	.what {
+		font-weight: 700;
+		color: var(--on-ground-2);
 	}
 	section {
 		width: min(100%, 360px);
