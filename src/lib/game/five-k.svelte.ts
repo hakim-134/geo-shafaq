@@ -1,7 +1,7 @@
 import type { RoomPlayer, Schemas } from '#lib/api/client.js';
 import { t } from '#lib/i18n/index.svelte.js';
 
-type Scorer = Pick<RoomPlayer, 'id' | 'name' | 'avatar'>;
+type Scorer = Pick<RoomPlayer, 'id' | 'name' | 'avatar' | 'photo' | 'frame'>;
 
 export function fiveKScorers(
 	scores: Pick<Schemas['RoomScore'], 'player' | 'score'>[],

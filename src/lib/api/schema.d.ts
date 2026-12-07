@@ -377,6 +377,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sets the player's own photo (P1111 4.2): their face everywhere the emoji was.
+         * @description Signed-in players only (`guest_photo` for a guest: guests keep emojis). The body is the
+         *     image itself (JPEG, PNG or WebP, at most 1 MB); the game sends it already cropped to a
+         *     square. The server crops it square at the centre, makes it 256 × 256, saves it as a JPEG
+         *     (which drops EXIF, a phone's GPS included) and forgets the old one. `bad_photo` when it
+         *     is not an image or smaller than 64 px; `photo_blocked` after an admin took a photo down
+         *     (`shafaq-tools photo-off`). A player in a room gets the new face there at once.
+         */
+        put: operations["putMyPhoto"];
+        post?: never;
+        /** Removes the player's photo; their emoji is their face again. */
+        delete: operations["deleteMyPhoto"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/photos/{photoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A player's photo, 256 × 256 JPEG. The id changes with every upload, so it is cached for good. */
+        get: operations["getPhoto"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/identities/unlink": {
         parameters: {
             query?: never;
@@ -1338,7 +1381,8 @@ export interface components {
             /**
              * @description no_session | not_found | bad_input | wrong_phase | round_running | game_over |
              *     no_panorama | daily_cap | too_far | rate_limited | banned | bad_name |
-             *     last_identity | bad_login | not_configured | internal; for rooms no_room |
+             *     last_identity | bad_login | not_configured | internal; for photos guest_photo |
+             *     bad_photo | photo_blocked | too_big; for rooms no_room |
              *     room_full | kicked | not_host | not_in_room | too_many_rooms.
              *     banned: the player is banned and cannot start games.
              *     daily_cap: the game's panorama providers reached today's budget (`DAILY_CAPS`);
@@ -1453,6 +1497,8 @@ export interface components {
              * @example 🐼
              */
             avatar: string;
+            /** @description The player's own photo, a path on this API (`/v1/photos/{id}.jpg`, resolved like a demo panorama's); absent: the emoji is the face. Guests never have one. */
+            photo?: string;
             /** @description No way to sign in yet; everything is kept on the server all the same. */
             guest: boolean;
             banned?: boolean;
@@ -1535,6 +1581,8 @@ export interface components {
             id: string;
             name: string;
             avatar: string;
+            /** @description The player's own photo, a path on this API (`/v1/photos/{id}.jpg`, resolved like a demo panorama's); absent: the emoji is the face. Guests never have one. */
+            photo?: string;
             guest: boolean;
             banned?: boolean;
             /** Format: date-time */
@@ -2195,6 +2243,8 @@ export interface components {
             id: string;
             name: string;
             avatar: string;
+            /** @description The player's own photo, a path on this API (`/v1/photos/{id}.jpg`, resolved like a demo panorama's); absent: the emoji is the face. Guests never have one. */
+            photo?: string;
             guest: boolean;
             /** @description The shop's profile frame the player wears. */
             frame?: string;
@@ -3057,6 +3107,83 @@ export interface operations {
             429: components["responses"]["Error"];
         };
     };
+    putMyPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/jpeg": string;
+                "image/png": string;
+                "image/webp": string;
+            };
+        };
+        responses: {
+            /** @description The player */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+        };
+    };
+    deleteMyPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The player */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    getPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id in `photo`, with `.jpg`: `/v1/photos/3f9c…e1.jpg`. */
+                photoId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
     unlinkIdentity: {
         parameters: {
             query?: never;
@@ -3121,8 +3248,11 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @enum {string} */
-                    reason: "name" | "cheating" | "other";
+                    /**
+                     * @description `photo` only for a player who has one.
+                     * @enum {string}
+                     */
+                    reason: "name" | "photo" | "cheating" | "other";
                 };
             };
         };

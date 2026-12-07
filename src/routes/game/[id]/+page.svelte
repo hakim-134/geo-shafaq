@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Face from '#lib/components/Face.svelte';
 	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -589,16 +590,13 @@
 						<!-- someone else's game: their face (a tap: their profile) beside the headline -->
 						<!-- (a name that already carries its emoji: the headline itself leads there) -->
 						<div class="whose">
-							{#if nameHasAvatar(game.player)}
+							{#if !game.player.photo && nameHasAvatar(game.player)}
 								<a class="whose-link" href={`/u/${game.player.id}`}
 									><h1 class="d float">{t('playerGame', { name: game.player.name })}</h1></a
 								>
 							{:else}
-								<a
-									class="avatar"
-									href={`/u/${game.player.id}`}
-									aria-label={game.player.name}
-									data-frame={game.player.frame}>{game.player.avatar}</a
+								<a href={`/u/${game.player.id}`} aria-label={game.player.name}
+									><Face player={game.player} /></a
 								>
 								<h1 class="d float">{t('playerGame', { name: game.player.name })}</h1>
 							{/if}
@@ -823,7 +821,7 @@
 		gap: 12px;
 		max-width: 100%;
 	}
-	.whose .avatar {
+	.whose :global(.avatar) {
 		width: 48px;
 		height: 48px;
 		font-size: 27px;
@@ -831,7 +829,7 @@
 		box-shadow: 0 3px 0 var(--panel-lip);
 		transition: transform 0.1s;
 	}
-	.whose .avatar:active {
+	.whose :global(.avatar):active {
 		transform: scale(0.92);
 	}
 	.whose h1 {

@@ -26,7 +26,7 @@
                  .stats (two to four big numbers with small labels)  .empty-state
      forms       .field-label  .field-note  .field (a text input)  .segmented (one of a few)
                  .toggle (on / off: a checkbox)  .slider (a range)
-     small       .avatar (a face) and its frames  .spinner  .toast
+     small       .avatar (emoji or .avatar-photo) and its frames  .spinner  .toast
    ========================================================================================== */
 
 *,
@@ -875,8 +875,10 @@ a {
 }
 
 /* ---------- small shared parts ---------- */
-/* a face: an emoji on a milk disc; its size is the screen's own */
+/* a face: a photo or its fallback emoji on a milk disc; its size is the screen's own */
 .avatar {
+	position: relative;
+	isolation: isolate;
 	display: inline-grid;
 	place-items: center;
 	flex: none;
@@ -884,6 +886,15 @@ a {
 	background: var(--panel-2);
 	font-family: var(--f-text);
 	line-height: 1;
+}
+.avatar-photo {
+	z-index: -1;
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	border-radius: 50%;
+	object-fit: cover;
 }
 .spinner {
 	width: 18px;
@@ -982,7 +993,13 @@ a {
 	}
 }
 
-/* ---------- the real place's badge on the result map (Yandex draws it from map.ts) ---------- */
+/* ---------- result-map player pins and the real place’s badge (Yandex layouts in map.ts) ---------- */
+.pin-player .avatar {
+	width: 16px;
+	height: 16px;
+	font-size: 11px;
+	background: var(--ring);
+}
 .sg-drop {
 	position: absolute;
 	left: -20px;
@@ -1109,16 +1126,9 @@ a {
 	background: var(--ring);
 	box-shadow: 0 0 0 2px var(--panel);
 }
-.avatar.ring,
-.avatar.host-face {
-	position: relative;
-}
 
 /* a profile frame from the shop (PLAN 9.4): a ring on the face's own edge, whatever its size: it
    takes no room from what's around it. data-frame on any .avatar */
-.avatar[data-frame] {
-	position: relative;
-}
 .avatar[data-frame]::before {
 	content: '';
 	position: absolute;

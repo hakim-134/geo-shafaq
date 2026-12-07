@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Face from '#lib/components/Face.svelte';
 	import { getContext, onMount, tick, type Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { renderSVG } from 'uqr';
@@ -339,6 +340,12 @@
 	const lastRows = $derived(
 		last ? [...last.scores].sort((a, b) => b.score - a.score || (a.km ?? 1e9) - (b.km ?? 1e9)) : []
 	);
+	function pinPlayer(id: string) {
+		const player = nameOf(id);
+		if (!player) return;
+		const { avatar, photo, frame } = player;
+		return { avatar, photo, frame };
+	}
 	const lastPairs = $derived<Pair[]>(
 		last
 			? last.scores.map((s) => ({
@@ -346,7 +353,7 @@
 					heading: last.heading,
 					guess: s.guess,
 					guessColor: colorOf(s.player),
-					guessLabel: nameOf(s.player)?.avatar,
+					guessPlayer: pinPlayer(s.player),
 					trail: nameOf(s.player)?.trail ?? ''
 				}))
 			: []
@@ -377,7 +384,7 @@
 						label: String(r.n),
 						guess: s.guess,
 						guessColor: colorOf(s.player),
-						guessLabel: nameOf(s.player)?.avatar,
+						guessPlayer: pinPlayer(s.player),
 						trail: nameOf(s.player)?.trail ?? ''
 					}))
 			)
@@ -726,11 +733,11 @@
 					{#each players as p, i (p.id)}
 						<li class:off={!p.online} class:me={p.id === st.you}>
 							{#snippet face()}
-								<span class="avatar ring" style:--ring={playerColor(i)} data-frame={p.frame}>
-									<em class="pc"></em>
-									{p.avatar}
-									{#if p.id === st?.host}<span class="crown" aria-hidden="true">👑</span>{/if}
-								</span>
+								<Face player={p} class="ring" ring={playerColor(i)}
+									><em class="pc"></em>{#if p.id === st?.host}<span class="crown" aria-hidden="true"
+											>👑</span
+										>{/if}
+								</Face>
 								<span class="name" use:fitPlayerName={p.name}
 									>{#if p.guest && p.id === st?.you}{@const cut =
 											p.name.lastIndexOf(' ') + 1}{p.name.slice(0, cut)}<span class="nowrap"
@@ -857,11 +864,8 @@
 					</button>
 				{:else}
 					<p class="wait">
-						{#if hostP}<span
-								class="avatar host-face"
-								style:--ring={colorOf(hostP.id)}
-								data-frame={hostP.frame}
-								><em class="pc"></em>{hostP.avatar}<i aria-hidden="true">👑</i></span
+						{#if hostP}<Face player={hostP} class="host-face" ring={colorOf(hostP.id)}
+								><em class="pc"></em><i aria-hidden="true">👑</i></Face
 							>{/if}
 						{t('waitHost')}
 					</p>
@@ -998,9 +1002,7 @@
 							{@const p = nameOf(s.player)}
 							<li class:me={s.player === st.you} style:animation-delay={`${700 + i * 80}ms`}>
 								<span class="pos">{i + 1}</span>
-								<span class="avatar ring" style:--ring={colorOf(s.player)} data-frame={p?.frame}
-									><em class="pc"></em>{p?.avatar}</span
-								>
+								<Face player={p} class="ring" ring={colorOf(s.player)}><em class="pc"></em></Face>
 								<span class="name"
 									>{#if p?.guest && p.id === st.you}<RenameButton
 											name={p.name}
@@ -1229,11 +1231,8 @@
 			</button>
 		{:else}
 			<p class="wait end-wait">
-				{#if hostP}<span
-						class="avatar host-face"
-						style:--ring={colorOf(hostP.id)}
-						data-frame={hostP.frame}
-						><em class="pc"></em>{hostP.avatar}<i aria-hidden="true">👑</i></span
+				{#if hostP}<Face player={hostP} class="host-face" ring={colorOf(hostP.id)}
+						><em class="pc"></em><i aria-hidden="true">👑</i></Face
 					>{/if}
 				{t('waitHostAgain')}
 			</p>
@@ -1382,7 +1381,7 @@
 		cursor: pointer;
 		text-decoration: none;
 	}
-	.player:active .avatar {
+	.player:active :global(.avatar) {
 		transform: translateY(3px);
 		box-shadow:
 			0 1px 0 color-mix(in srgb, var(--tile-b) 70%, var(--stack)),
@@ -1395,7 +1394,7 @@
 		opacity: 0.5;
 	}
 	/* a face on the ground is milk like the map's tiles, by day and by night */
-	.players .avatar {
+	.players :global(.avatar) {
 		width: 43px;
 		height: 43px;
 		font-size: 24px;
@@ -1640,7 +1639,7 @@
 		text-align: center;
 		color: var(--ink-3);
 	}
-	.table .avatar {
+	.table :global(.avatar) {
 		width: 30px;
 		height: 30px;
 		font-size: 17px;
@@ -1718,7 +1717,7 @@
 			font-size: 25px;
 		}
 	}
-	.host-face {
+	.wait :global(.host-face) {
 		position: relative;
 		width: 32px;
 		height: 32px;
@@ -1727,7 +1726,7 @@
 		box-shadow: 0 2px 0 color-mix(in srgb, var(--tile-b) 70%, var(--stack));
 		flex: none;
 	}
-	.host-face i {
+	.wait i {
 		position: absolute;
 		top: -12px;
 		right: -8px;
@@ -1941,7 +1940,7 @@
 	}
 
 	@media (max-height: 700px) and (max-width: 960px) {
-		.players .avatar {
+		.players :global(.avatar) {
 			width: 36px;
 			height: 36px;
 			font-size: 21px;

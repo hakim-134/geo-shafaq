@@ -8,6 +8,7 @@
 	// profiles; one quiet "Ulashish" sending this page to the group; then the race question by
 	// question (RaceReview), the first one someone missed open. Someone who wasn't in the race
 	// ends on one green "O‘YNASH": this quiz's card in O‘rganish, at the same size and kind.
+	import Face from '#lib/components/Face.svelte';
 	import { onMount, setContext } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
@@ -132,10 +133,8 @@
 							href={mine ? undefined : `/u/${r.player.id}`}
 						>
 							<span class="place d">{r.place}</span>
-							<span
-								class="avatar ring"
-								style:--ring={playerColor(r.seat)}
-								data-frame={r.player.frame}><em class="pc"></em>{r.player.avatar}</span
+							<Face player={r.player} class="ring" ring={playerColor(r.seat)}
+								><em class="pc"></em></Face
 							>
 							<span class="name">{r.player.name}</span>
 							<span class="nums">
@@ -320,7 +319,7 @@
 		color: var(--gold-ink);
 		font-size: 14px;
 	}
-	.avatar {
+	.board :global(.avatar) {
 		width: 40px;
 		height: 40px;
 		font-size: 22px;

@@ -4,6 +4,7 @@
 	// the map as a milk card (its face, its kind, its name, the rules); and one green key. After
 	// their game: their place and total, the way to send it on, and the board. The board's games
 	// open only after one's own: they show where the streets are.
+	import Face from '#lib/components/Face.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, call, ApiError, type Schemas } from '#lib/api/client.js';
@@ -94,7 +95,7 @@
 				<h1 class="d float">{t('challengeFriend')}</h1>
 			{:else}
 				<div class="who">
-					<span class="avatar face" data-frame={ch.by.frame}>{ch.by.avatar}</span>
+					<Face player={ch.by} class="face" />
 					<h1 class="d float" use:fitWords={ch.by.name}>
 						{t('challengedBy', { name: ch.by.name })}
 					</h1>
@@ -182,7 +183,7 @@
 		width: 100%;
 	}
 	/* who sent it: their face on a milk coin with a lip */
-	.face {
+	.who :global(.face) {
 		width: 64px;
 		height: 64px;
 		font-size: 36px;

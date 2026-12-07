@@ -32,7 +32,7 @@
 		}
 	}
 
-	const reasons = ['name', 'cheating', 'other'] as const;
+	const reasons = ['name', 'photo', 'cheating', 'other'] as const;
 
 	async function report(reason: (typeof reasons)[number]) {
 		if (!profile) return;
@@ -86,7 +86,9 @@
 	<p class="note">{t('reportText')}</p>
 	<div class="reasons">
 		{#each reasons as r (r)}
-			<button class="btn btn-ghost" onclick={() => report(r)}>{t(`reason_${r}`)}</button>
+			{#if r !== 'photo' || profile?.user.photo}
+				<button class="btn btn-ghost" onclick={() => report(r)}>{t(`reason_${r}`)}</button>
+			{/if}
 		{/each}
 	</div>
 </Sheet>

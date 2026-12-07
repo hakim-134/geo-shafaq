@@ -7,6 +7,7 @@
 	// every number with its sign ("✓ 5", "⏱ 0:09"; tenths where neighbours would read the same),
 	// and a place is shared only when both are equal; and, for a racer who raced this quiz before,
 	// what is better than then, small after the number it changes ("✓ 5 +1", "⏱ 0:09 −2 s").
+	import Face from '#lib/components/Face.svelte';
 	import type { RoomPlayer } from '#lib/api/client.js';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { fmtNum } from '#lib/format.js';
@@ -83,9 +84,7 @@
 				style:animation-delay={`${AT[2 - i]}ms`}
 			>
 				<span class="who">
-					<span class="avatar ring" style:--ring={colorOf(p.id)} data-frame={p.frame}
-						><em class="pc"></em>{p.avatar}</span
-					>
+					<Face player={p} class="ring" ring={colorOf(p.id)}><em class="pc"></em></Face>
 					<span class="name"
 						>{#if p.id === you && onrename}<RenameButton
 								name={p.name}
@@ -114,9 +113,7 @@
 			{#each rest as p, j (p.id)}
 				<li class:me={p.id === you} class:off={p.left}>
 					<span class="pos d">{placeOf(p)}</span>
-					<span class="avatar ring" style:--ring={colorOf(p.id)} data-frame={p.frame}
-						><em class="pc"></em>{p.avatar}</span
-					>
+					<Face player={p} class="ring" ring={colorOf(p.id)}><em class="pc"></em></Face>
 					<span class="name"
 						>{#if p.id === you && onrename}<RenameButton
 								name={p.name}
@@ -230,7 +227,7 @@
 		text-align: center;
 	}
 	/* a face: a milk disc with a lip, milk like the map's tiles by day and by night */
-	.avatar {
+	:where(.podium-wrap) :global(.avatar) {
 		position: relative;
 		width: 50px;
 		height: 50px;
@@ -241,12 +238,12 @@
 			0 8px 16px var(--shade);
 		margin-bottom: 5px;
 	}
-	.s1 .avatar {
+	.s1 :global(.avatar) {
 		width: 62px;
 		height: 62px;
 		font-size: 34px;
 	}
-	.s1 .avatar::after {
+	.s1 :global(.avatar)::after {
 		content: '👑';
 		position: absolute;
 		top: -22px;
@@ -368,7 +365,7 @@
 		color: var(--ink-3);
 		font-size: 17px;
 	}
-	.rest .avatar {
+	.rest :global(.avatar) {
 		width: 34px;
 		height: 34px;
 		font-size: 19px;
@@ -398,17 +395,17 @@
 		h1 {
 			font-size: 40px;
 		}
-		.avatar {
+		:where(.podium-wrap) :global(.avatar) {
 			width: 58px;
 			height: 58px;
 			font-size: 32px;
 		}
-		.s1 .avatar {
+		.s1 :global(.avatar) {
 			width: 72px;
 			height: 72px;
 			font-size: 40px;
 		}
-		.s1 .avatar::after {
+		.s1 :global(.avatar)::after {
 			top: -26px;
 			font-size: 27px;
 		}

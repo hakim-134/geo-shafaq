@@ -4,6 +4,7 @@
 	// and the other racers' faces, small and overlapping (four, then "+2"), so two races at one
 	// quiz look different at a glance; at the right the right answers big over the place small.
 	// It opens the race.
+	import Face from '#lib/components/Face.svelte';
 	import type { Schemas } from '#lib/api/client.js';
 	import PlaceInParent from '#lib/maps/PlaceInParent.svelte';
 	import { isWorldArea } from '#lib/maps/area.js';
@@ -32,13 +33,12 @@
 			<span class="when">{when}</span>
 			{#if others.length}
 				<span class="others">
-					{#each others as u (u.id)}<span
-							class="avatar"
-							data-frame={u.frame}
+					{#each others as u (u.id)}<Face
+							player={u}
 							title={u.name}
 							role="img"
-							aria-label={u.name}>{u.avatar}</span
-						>{/each}{#if more > 0}<span class="more">+{more}</span>{/if}
+							aria-label={u.name}
+						/>{/each}{#if more > 0}<span class="more">+{more}</span>{/if}
 				</span>
 			{/if}
 		</span>
@@ -102,13 +102,13 @@
 		align-items: center;
 		min-width: 0;
 	}
-	.others .avatar {
+	.others :global(.avatar) {
 		width: 24px;
 		height: 24px;
 		font-size: 14px;
 		box-shadow: 0 0 0 2px var(--panel);
 	}
-	.others .avatar + .avatar {
+	.others :global(.avatar) + :global(.avatar) {
 		margin-left: -6px;
 	}
 	.more {

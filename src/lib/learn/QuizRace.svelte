@@ -4,6 +4,7 @@
 	// the other racers' faces under the question filling up as they go. Done, my result and
 	// everyone's progress until the last one finishes; a player who came after the start
 	// watches the same progress. The server judges and keeps the time.
+	import Face from '#lib/components/Face.svelte';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import { api, call, ApiError } from '#lib/api/client.js';
@@ -175,7 +176,7 @@
 								style:stroke-dasharray="{done(run)} 100"
 							/>
 						</svg>
-						<span class="avatar">{p.avatar}</span>
+						<Face player={p} />
 						{#if run.done}<i>🏁</i>{/if}
 					</span>
 					<small class="d">✓{run.rights}</small>
@@ -252,7 +253,7 @@
 								class:me={run.player === st?.you}
 								class:gone={p?.left}
 							>
-								<span class="avatar" data-frame={p?.frame}>{p?.avatar}</span>
+								<Face player={p} />
 								<span class="who">
 									<span class="name">{p?.name ?? '—'}</span>
 									<span class="bar"
@@ -434,7 +435,7 @@
 		stroke: var(--ring);
 		transition: stroke-dasharray 0.45s var(--out);
 	}
-	.coin .avatar {
+	.coin :global(.avatar) {
 		width: calc(var(--coin) - 8px);
 		height: calc(var(--coin) - 8px);
 		font-size: calc(var(--coin) * 0.46);
@@ -525,7 +526,7 @@
 	.rows li.gone {
 		opacity: 0.5;
 	}
-	.rows .avatar {
+	.rows :global(.avatar) {
 		width: 30px;
 		height: 30px;
 		font-size: 17px;

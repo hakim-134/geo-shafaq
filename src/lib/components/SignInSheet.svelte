@@ -2,6 +2,7 @@
 	// "Keep your games": sign in with Telegram (the bot's link, or its QR code on a laptop) or
 	// Google. Also the question that follows when the account belongs to someone else's games:
 	// join the two? Lives in the layout, opened from anywhere with openSignIn().
+	import Face from '#lib/components/Face.svelte';
 	import { renderSVG } from 'uqr';
 	import Sheet from './Sheet.svelte';
 	import { account, acceptMerge, closeSignIn, googleButton } from '#lib/account.svelte.js';
@@ -9,6 +10,12 @@
 	import { theme } from '#lib/theme.svelte.js';
 	import { session } from '#lib/session.svelte.js';
 	import { fmtNum } from '#lib/format.js';
+
+	const copy = {
+		save: { title: 'signInTitle', text: 'signInText' },
+		link: { title: 'signInLinkTitle', text: 'signInLinkText' },
+		photo: { title: 'signInPhotoTitle', text: 'signInPhotoText' }
+	} as const;
 
 	let tapped = $state(false); // the player went to Telegram: say what happens next
 	let googleEl = $state<HTMLDivElement>();
@@ -31,12 +38,8 @@
 	});
 </script>
 
-<Sheet
-	open={account.open}
-	onclose={closeSignIn}
-	title={account.reason === 'link' ? t('signInLinkTitle') : t('signInTitle')}
->
-	<p class="lead">{account.reason === 'link' ? t('signInLinkText') : t('signInText')}</p>
+<Sheet open={account.open} onclose={closeSignIn} title={t(copy[account.reason].title)}>
+	<p class="lead">{t(copy[account.reason].text)}</p>
 
 	{#if !linked.has('telegram')}
 		<div class="way">
@@ -87,7 +90,7 @@
 		<p class="lead">{t('mergeText')}</p>
 		<div class="pair">
 			<div class="who">
-				<span class="avatar">{o.user.avatar}</span>
+				<Face player={o.user} />
 				<b class="d">{o.user.name}</b>
 				<span
 					>{t('nGames', { n: o.stats.games })} · {t('best').toLowerCase()}
@@ -98,7 +101,7 @@
 				><path d="M5 12h14M13 6l6 6-6 6" /></svg
 			>
 			<div class="who">
-				<span class="avatar">{session.me?.user.avatar}</span>
+				<Face player={session.me?.user} />
 				<b class="d">{session.me?.user.name}</b>
 				<span>{t('thisAccount')}</span>
 			</div>
@@ -221,7 +224,7 @@
 		border-radius: var(--r-s);
 		background: var(--panel-2);
 	}
-	.who .avatar {
+	.who :global(.avatar) {
 		width: 52px;
 		height: 52px;
 		font-size: 28px;

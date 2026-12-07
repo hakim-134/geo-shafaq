@@ -24,6 +24,7 @@
 		kmBetween,
 		marker,
 		yandexType,
+		type PinPlayer,
 		type BBox,
 		type Layer,
 		type YMap
@@ -41,6 +42,7 @@
 		label?: string;
 		guessColor?: string; // a room's player
 		guessLabel?: string;
+		guessPlayer?: PinPlayer;
 		trail?: string; // a room's player's: '' for none
 	}
 
@@ -214,7 +216,7 @@
 			if (p.guess)
 				objects.push(
 					guessLine(p.guess, p.actual, p.trail),
-					marker(p.guessColor ?? pinColor(), p.guess, p.guessLabel)
+					marker(p.guessColor ?? pinColor(), p.guess, p.guessLabel, p.guessPlayer)
 				);
 		}
 		Promise.all(objects).then((os) => os.forEach(add));
@@ -293,7 +295,7 @@
 		try {
 			const guesses = list.filter((p) => p.guess);
 			for (const p of guesses)
-				add(await marker(p.guessColor ?? pinColor(), p.guess!, p.guessLabel));
+				add(await marker(p.guessColor ?? pinColor(), p.guess!, p.guessLabel, p.guessPlayer));
 			const lines = await Promise.all(guesses.map((p) => guessLine(p.guess!, p.guess!, p.trail)));
 			lines.forEach(add);
 			await new Promise((r) => setTimeout(r, 250));

@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	export type ReviewRacer = {
-		player: { id: string; name: string; avatar: string; frame?: string };
+		player: { id: string; name: string; avatar: string; photo?: string; frame?: string };
 		rights: number;
 		ms: number;
 		picks: string[]; // one per question answered; '' when its clock ran out
@@ -17,6 +17,7 @@
 	// line for each racer who missed (what they picked, how long it took). This phone's player,
 	// when they missed any, gets a quiet way to learn just those. On the race's page the first
 	// question someone missed starts open; on the podium the heading carries the race's share key.
+	import Face from '#lib/components/Face.svelte';
 	import { getContext } from 'svelte';
 	import { publicRaceKey, publicReview, type PublicRace } from './public-review.js';
 	import { t, tx } from '#lib/i18n/index.svelte.js';
@@ -223,14 +224,13 @@
 							</span>
 							<span class="marks">
 								{#each q.marks as m (m.r.player.id)}
-									<span
-										class="avatar coin"
-										class:right={m.right}
-										data-frame={m.r.player.frame}
+									<Face
+										player={m.r.player}
+										class={m.right ? 'coin right' : 'coin'}
 										title={m.r.player.name}
 										role="img"
 										aria-label="{m.r.player.name} {m.right ? '✓' : '✗'}"
-										>{m.r.player.avatar}<i aria-hidden="true">{m.right ? '✓' : '✗'}</i></span
+										><i aria-hidden="true">{m.right ? '✓' : '✗'}</i></Face
 									>
 								{/each}
 							</span>
@@ -285,11 +285,11 @@
 													? m.pick.slice('country-'.length)
 													: undefined}
 											<li>
-												<span
-													class="avatar ring"
-													style:--ring={colorOf(m.r.player.id)}
-													data-frame={m.r.player.frame}
-													aria-hidden="true"><em class="pc"></em>{m.r.player.avatar}</span
+												<Face
+													player={m.r.player}
+													class="ring"
+													ring={colorOf(m.r.player.id)}
+													aria-hidden="true"><em class="pc"></em></Face
 												>
 												<span class="who">{m.r.player.name}</span>
 												{#if !m.pick}<span class="pick late">{t('raceTimeUp')}</span>
@@ -462,7 +462,7 @@
 		margin-left: auto;
 	}
 	/* a racer's face, small, ringed and marked: green ✓ got it, red ✗ missed */
-	.coin {
+	.marks :global(.coin) {
 		--mark: var(--red);
 		position: relative;
 		width: 28px;
@@ -471,10 +471,10 @@
 		background: var(--panel-2);
 		box-shadow: 0 0 0 2px var(--mark);
 	}
-	.coin.right {
+	.marks :global(.coin.right) {
 		--mark: var(--key);
 	}
-	.coin i {
+	.marks i {
 		position: absolute;
 		right: -5px;
 		bottom: -5px;
@@ -518,7 +518,7 @@
 		font-weight: 600;
 		color: var(--ink);
 	}
-	.misses .avatar {
+	.misses :global(.avatar) {
 		width: 30px;
 		height: 30px;
 		font-size: 17px;

@@ -7,6 +7,7 @@ declare global {
 		// interface Locals {}
 		// interface PageData {}
 		interface PageState {
+			profileSaved?: boolean;
 			pickColors?: { gameId: string; picks: { map: string; color: number }[] };
 		}
 		// interface Platform {}

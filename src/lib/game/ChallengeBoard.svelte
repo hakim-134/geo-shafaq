@@ -3,6 +3,7 @@
 	// the place (the first one on a gold coin), the player's face and name, the hints taken and
 	// the total. The player's own row is lit gold. open: the rows lead to each game (only after
 	// one's own: they show the places). A room's table of totals is the same board (title).
+	import Face from '#lib/components/Face.svelte';
 	import type { Schemas } from '#lib/api/client.js';
 	import { fmtNum } from '#lib/format.js';
 	import { t } from '#lib/i18n/index.svelte.js';
@@ -44,7 +45,7 @@
 					href={open ? `/game/${row.game}` : undefined}
 				>
 					<span class="place d">{row.place}</span>
-					<span class="avatar" data-frame={row.player.frame}>{row.player.avatar}</span>
+					<Face player={row.player} />
 					<span class="name">{row.player.name}</span>
 					{#if row.hints}<span class="hints" title={t('hintsTaken', { n: row.hints })}
 							>💡 {row.hints}</span
@@ -122,7 +123,7 @@
 		color: var(--gold-ink);
 		font-size: 14px;
 	}
-	.avatar {
+	.board :global(.avatar) {
 		width: 38px;
 		height: 38px;
 		font-size: 21px;

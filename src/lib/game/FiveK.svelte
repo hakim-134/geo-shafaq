@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Face from '#lib/components/Face.svelte';
 	import { onMount } from 'svelte';
 	import type { Schemas } from '#lib/api/client.js';
 	import { fmtNum } from '#lib/format.js';
@@ -77,9 +78,7 @@
 			<div class="coins">
 				{#each names ?? [] as part}
 					{#if typeof part !== 'string'}
-						<span class="avatar coin" style:--ring={colorOf?.(part.id)} aria-hidden="true"
-							>{part.avatar}</span
-						>
+						<Face player={part} class="coin" ring={colorOf?.(part.id)} aria-hidden="true" />
 					{/if}
 				{/each}
 			</div>
@@ -93,11 +92,12 @@
 					{#if typeof part === 'string'}<span>{part}</span>
 					{:else}
 						<span class="scorer">
-							{#if !friend}<span
-									class="avatar ring"
-									style:--ring={colorOf?.(part.id)}
-									aria-hidden="true">{part.avatar}</span
-								>{/if}
+							{#if !friend}<Face
+									player={part}
+									class="ring"
+									ring={colorOf?.(part.id)}
+									aria-hidden="true"
+								/>{/if}
 							{part.name}
 						</span>
 					{/if}
@@ -157,7 +157,7 @@
 		display: flex;
 		gap: 8px;
 	}
-	.avatar.coin {
+	.coins :global(.coin) {
 		width: 72px;
 		height: 72px;
 		font-size: 46px;
@@ -201,7 +201,7 @@
 		white-space: nowrap;
 		text-shadow: 0 1px 1px var(--cap-lip);
 	}
-	.scorer .avatar {
+	.scorer :global(.avatar) {
 		width: 1.5em;
 		height: 1.5em;
 		border: 2px solid var(--ring);

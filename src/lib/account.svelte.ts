@@ -17,7 +17,7 @@ import { t } from '#lib/i18n/index.svelte.js';
 export const account = $state<{
 	config: AppConfig | null;
 	open: boolean; // the sign-in sheet
-	reason: 'link' | 'save'; // "add a way in" from the profile, or "keep your games"
+	reason: 'link' | 'save' | 'photo';
 	tg: { code: string; url: string; expires: number } | null;
 	tgError: boolean;
 	merge: MergeOffer | null; // another account asks to be joined into this one
@@ -45,7 +45,7 @@ export function loadConfig(): Promise<AppConfig | null> {
 	return configLoading;
 }
 
-export function openSignIn(reason: 'link' | 'save' = 'save') {
+export function openSignIn(reason: typeof account.reason = 'save') {
 	account.reason = reason;
 	account.open = true;
 	loadConfig();

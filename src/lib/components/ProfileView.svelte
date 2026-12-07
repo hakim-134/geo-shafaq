@@ -5,6 +5,7 @@
 	// isn't earned stays out of sight): before the first street learned the card counts the
 	// streets seen; before the first street seen there is no card; a number at 0 has no cell.
 	// The player's own page is a menu of its own (routes/me).
+	import Face from '#lib/components/Face.svelte';
 	import { fitWords } from '#lib/fit.js';
 	import type { Snippet } from 'svelte';
 	import type { Profile } from '#lib/api/client.js';
@@ -22,7 +23,7 @@
 </script>
 
 <section class="who">
-	<span class="avatar coin" data-frame={u.frame}>{u.avatar}</span>
+	<Face player={u} class="coin" />
 	<div class="who-text">
 		{#if u.banned}<span class="kick-tag banned">{t('bannedBadge')}</span>
 		{:else if u.guest}<span class="kick-tag">{t('guestBadge')}</span>{/if}
@@ -93,7 +94,7 @@
 		align-items: center;
 		gap: 18px;
 	}
-	.coin {
+	.who :global(.coin) {
 		width: 92px;
 		height: 92px;
 		font-size: 50px;

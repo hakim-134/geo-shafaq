@@ -2,6 +2,7 @@
 	// One thing from the shop as it will look: a frame on the player's own face (on a milk disc,
 	// as rooms and results show faces), a pin, the line to the real place. Three sizes: a row of
 	// the wallet's history, a shop tile, the buy sheet.
+	import Face from '#lib/components/Face.svelte';
 	import { flagSvg, pinSvg } from '#lib/map/map.js';
 	import { session } from '#lib/session.svelte.js';
 	import { pinColor, trailOf } from './skins.js';
@@ -15,7 +16,7 @@
 
 <span class="preview {size}">
 	{#if item.kind === 'frame'}
-		<span class="avatar face" data-frame={item.id}>{session.me?.user.avatar ?? '🙂'}</span>
+		<Face player={session.me?.user} fallback="🙂" class="face" frame={item.id} />
 	{:else if item.kind === 'pin'}
 		<img src={pinSvg(pinColor(item.id))} alt="" />
 	{:else}
@@ -54,14 +55,14 @@
 		height: 40px;
 	}
 	/* the face on a milk disc with a lip, the frame on its edge */
-	.face {
+	.preview :global(.face) {
 		width: calc(56px * var(--s));
 		height: calc(56px * var(--s));
 		font-size: calc(30px * var(--s));
 		background: var(--panel);
 		box-shadow: 0 3px 0 var(--panel-lip);
 	}
-	.row .face {
+	.row :global(.face) {
 		box-shadow: none;
 	}
 	img {

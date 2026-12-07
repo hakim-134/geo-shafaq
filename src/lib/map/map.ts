@@ -1,8 +1,10 @@
 // Yandex map helpers shared by the guess map and the result map (JS API 2.1, the same script as
 // the panoramas). Yandex keeps coordinates as [lat, lon]; the game's LatLon and the API's
 // GeoJSON are turned into that here and nowhere else.
+import { mount, unmount } from 'svelte';
+import Face from '#lib/components/Face.svelte';
 import { loadYmaps } from '#lib/ymaps.js';
-import { api, call, type LatLon } from '#lib/api/client.js';
+import { api, call, type LatLon, type RoomPlayer } from '#lib/api/client.js';
 import { t, type Lang } from '#lib/i18n/index.svelte.js';
 import { load, save } from '#lib/storage.js';
 import { trailOf } from '#lib/barg/skins.js';
@@ -284,13 +286,42 @@ export async function flagMarker(at: LatLon, label = '', go?: PanoTarget): Promi
 	);
 }
 
-export async function marker(color: string, at: LatLon, label = ''): Promise<any> {
+export type PinPlayer = Pick<RoomPlayer, 'avatar' | 'photo' | 'frame'>;
+
+export async function marker(
+	color: string,
+	at: LatLon,
+	label = '',
+	player?: PinPlayer
+): Promise<any> {
 	const ymaps = await loadYmaps('uz');
+	// Room guesses put the same Face as the standings inside the coloured Yandex pin.
+	let content;
+	if (player) {
+		const Layout = ymaps.templateLayoutFactory.createClass('<span class="pin-player"></span>', {
+			build(this: any) {
+				Layout.superclass.build.call(this);
+				this.face = mount(Face, {
+					target: this.getParentElement().querySelector('.pin-player'),
+					props: { player, ring: color }
+				});
+			},
+			clear(this: any) {
+				if (this.face) {
+					void unmount(this.face);
+					this.face = undefined;
+				}
+				Layout.superclass.clear.call(this);
+			}
+		});
+		content = { iconContentLayout: Layout, iconContentOffset: [6, 4], zIndex: 400 };
+	}
 	return new ymaps.Placemark(
 		pt(at),
 		{},
 		{
-			iconLayout: 'default#image',
+			iconLayout: player ? 'default#imageWithContent' : 'default#image',
+			...content,
 			iconImageHref: pinSvg(color, label),
 			iconImageSize: [28, 36],
 			iconImageOffset: [-14, -36],
@@ -457,8 +488,7 @@ function ringSpot(map: YMap, c: LatLon, km: number, avoid: LatLon[], text: strin
 	return best && project.fromGlobalPixels(best, z);
 }
 
-/** The ring's label on its edge: "O‘rtacha 2.3 km". Under the pins, if it must touch one: a pin
- *  says where someone is. Nothing when the ring is off screen. */
+/** The ring's label on its edge: "O‘rtacha 2.3 km". Above the room's pins if they overlap. Nothing when the ring is off screen. */
 export async function crowdLabel(
 	map: YMap,
 	c: LatLon,

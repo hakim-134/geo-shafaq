@@ -5,6 +5,9 @@
 	// and a menu to the rest, each a simple page of its own. A guest is
 	// asked, once, at the end, to keep the games with Telegram. On a laptop the map stands large
 	// at the right and the rest beside it, as the home's map does.
+	import { afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
+	import Face from '#lib/components/Face.svelte';
 	import GameBar from '#lib/components/GameBar.svelte';
 	import MenuRow from '#lib/components/MenuRow.svelte';
 	import Coin from '#lib/barg/Coin.svelte';
@@ -18,6 +21,11 @@
 	import { i18n, t } from '#lib/i18n/index.svelte.js';
 	import { fmtMonth, fmtNum } from '#lib/format.js';
 	import { fitWords } from '#lib/fit.js';
+
+	let justSaved = $state(false);
+	afterNavigate(({ type }) => {
+		justSaved = type === 'goto' && !!page.state.profileSaved;
+	});
 
 	let profile = $state<Profile | null>(null);
 	let failed = $state(false);
@@ -102,11 +110,13 @@
 			<section class="who">
 				<a
 					class="face"
+					class:justSaved
+					onanimationend={() => (justSaved = false)}
 					href="/me/edit"
 					aria-label={t('editNameAvatar')}
 					title={t('editNameAvatar')}
 				>
-					<span class="avatar coin" data-frame={me.user.prefs?.frame}>{me.user.avatar}</span>
+					<Face player={me.user} class="coin" />
 					<span class="pen" aria-hidden="true"
 						><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" /></svg></span
 					>
@@ -336,7 +346,7 @@
 	.face:active {
 		transform: translateY(3px);
 	}
-	.coin {
+	.face :global(.coin) {
 		width: 92px;
 		height: 92px;
 		font-size: 50px;
@@ -346,6 +356,11 @@
 			inset 0 -3px 0 rgba(0, 0, 0, 0.08),
 			0 5px 0 var(--gold-lo),
 			0 14px 24px var(--shade);
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.face.justSaved :global(.coin) {
+			animation: boing 0.4s var(--out);
+		}
 	}
 	.pen {
 		position: absolute;
@@ -495,7 +510,7 @@
 		.me {
 			gap: 6px;
 		}
-		.coin {
+		.face :global(.coin) {
 			width: 58px;
 			height: 58px;
 			font-size: 32px;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Face from '#lib/components/Face.svelte';
 	import { onMount } from 'svelte';
 	import { activeTab } from '#lib/tabs.js';
 	import { t } from '#lib/i18n/index.svelte.js';
@@ -91,9 +92,7 @@
 			onclick={tab.id === 'friends' ? unlockAudio : undefined}
 		>
 			{#if tab.id === 'profile'}
-				<span class="avatar coin" aria-hidden="true" data-frame={session.me?.user.prefs?.frame}>
-					{session.me?.user.avatar ?? '👤'}
-				</span>
+				<Face player={session.me?.user} fallback="👤" class="coin" aria-hidden="true" />
 			{:else}
 				<span class="tab-icon">
 					<svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
@@ -151,7 +150,7 @@
 		color: var(--gold-text);
 	}
 	.icon,
-	.coin,
+	a :global(.coin),
 	.tab-icon {
 		width: 27px;
 		height: 27px;
@@ -174,7 +173,7 @@
 		box-shadow: 0 0 0 2px var(--ground-bot);
 		font: 900 11px/1 var(--f-disp);
 	}
-	.coin {
+	a :global(.coin) {
 		font-size: 17px;
 		background: linear-gradient(180deg, var(--gold-hi), var(--gold));
 		box-shadow:

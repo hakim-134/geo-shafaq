@@ -16,7 +16,8 @@
 // list until none is left), shop (a street found earns Barg; the shop: too little, then bought and worn;
 // the skins in a game, the frame in a room, a challenge won on the framed player's board),
 // world (Uzbekistan → Asia → Europe and back, Asia's countries, world flags and capitals,
-// Europe's flag keys, then a timed Africa quiz).
+// Europe's flag keys, then a timed Africa quiz), photo (crop a photo → profile → room and both
+// podiums → a guest's camera and report sheet → back to an emoji).
 //
 // Chrome runs headless with --disable-gpu (local.md §3) and a throwaway profile deleted at the
 // end, so the demo switch never reaches the owner's own Chrome. Screenshots, steps.json (the
@@ -39,7 +40,7 @@ const { values: args } = parseArgs({
 		views: { type: 'string', default: 'phone-light,phone-dark,laptop,laptop-dark' },
 		only: {
 			type: 'string',
-			default: 'solo,room,places,challenge,missed,shop,learn,mahallas,mavzes,world'
+			default: 'solo,room,places,challenge,missed,shop,learn,mahallas,mavzes,world,photo'
 		},
 		chrome: { type: 'string', default: process.env.CHROME ?? '/usr/bin/google-chrome' }
 	}
@@ -486,6 +487,16 @@ async function places(browser: Browser, view: View, dir: string) {
 	await p.page.close();
 }
 
+// Headless phones show the invite sheet; a laptop can copy the current room's URL directly.
+async function roomInviteLink(host: Player) {
+	const link = await host.page
+		.$eval('input.link', (input) => input.value)
+		.catch(() => host.page.url());
+	await host.page.keyboard.press('Escape');
+	await sleep(400);
+	return new URL(link);
+}
+
 async function room(browser: Browser, view: View, dir: string) {
 	const J = 'room';
 	const host = new Player(view, 'host', dir);
@@ -552,15 +563,11 @@ async function room(browser: Browser, view: View, dir: string) {
 	await host.tap(view.phone ? seat : invite);
 	await sleep(700);
 	await host.shot(J, 'invite', 'after the big invite button: taps since the home');
-	const shownLink = await host.page
-		.$eval('input.link', (input) => input.value)
-		.catch(() => host.page.url());
-	await host.page.keyboard.press('Escape');
-	await sleep(400);
-	const code = new URL(shownLink).pathname.split('/room/')[1];
+	const shownLink = await roomInviteLink(host);
+	const code = shownLink.pathname.split('/room/')[1];
 
 	friend.begin();
-	await friend.go(new URL(shownLink).pathname);
+	await friend.go(shownLink.pathname);
 	await sleep(2500);
 	await friend.shot(J, 'lobby', "a friend opens the room's link: taps");
 	// the other friend was told the code: "Kodim bor" in Do‘stlar, the code on the plate, and
@@ -1171,6 +1178,230 @@ async function shop(browser: Browser, view: View, dir: string) {
 	await host.find('.podium', 20000);
 	await sleep(3000);
 	await host.shot(J, 'podium', 'the frame on the podium');
+	await friend.page.close();
+	await host.page.close();
+}
+
+// One landscape JPEG for the run. Its off-centre smile makes a horizontal crop easy to see.
+let photoFixture: string | undefined;
+async function testPicture(page: Page) {
+	if (photoFixture) return photoFixture;
+	const jpeg = await page.evaluate(() => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 1200;
+		canvas.height = 800;
+		const ctx = canvas.getContext('2d')!;
+		const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+		sky.addColorStop(0, '#357eb6');
+		sky.addColorStop(1, '#d4f2e3');
+		ctx.fillStyle = sky;
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+		function disc(x: number, y: number, radius: number, color: string) {
+			ctx.beginPath();
+			ctx.arc(x, y, radius, 0, 2 * Math.PI);
+			ctx.fillStyle = color;
+			ctx.fill();
+		}
+		disc(685, 390, 235, '#ffbb75');
+		disc(601, 345, 23, '#493442');
+		disc(769, 345, 23, '#493442');
+		ctx.beginPath();
+		ctx.arc(685, 395, 106, 0.16 * Math.PI, 0.84 * Math.PI);
+		ctx.lineWidth = 18;
+		ctx.lineCap = 'round';
+		ctx.strokeStyle = '#493442';
+		ctx.stroke();
+		return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+	});
+	const path = join(args.out!, 'playtest-photo.jpg');
+	await writeFile(path, Buffer.from(jpeg, 'base64'));
+	photoFixture = path;
+	return path;
+}
+
+async function photo(browser: Browser, view: View, dir: string) {
+	const J = 'photo';
+	const host = new Player(view, 'photo', dir);
+	const friend = new Player(view, 'photo-friend', dir);
+	const edit = 'a[aria-label="Ism va belgi"]';
+	const framedPhoto = '[data-frame="frame-zar"] img';
+	const camera = '[role=radio][aria-label="Rasm"]:not(:disabled)';
+	const pictureShown = (p: Player, selector: string, timeout = 15000) =>
+		p.page.waitForFunction(
+			(selector: string) => {
+				const img = document.querySelector<HTMLImageElement>(selector);
+				return img && img.complete && img.naturalWidth > 0;
+			},
+			{ timeout },
+			selector
+		);
+	await host.open(browser, { sg_choice: JSON.stringify(ROOM_CHOICE), sg_coach_done: '1' });
+	host.begin();
+	const [session] = await Promise.all([
+		host.page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === '/v1/session' && r.request().method() === 'POST' && r.ok()
+		),
+		host.go('/')
+	]);
+	const id = await host.page.evaluate(async (url) => {
+		const r = await fetch(url, { credentials: 'include' });
+		if (!r.ok) throw new Error('GET /v1/me: ' + r.status);
+		const { user } = await r.json();
+		if (!user.guest) throw new Error('the host did not start as a guest');
+		return user.id as string;
+	}, new URL('/v1/me', session.url()).href);
+	// The two writes a Telegram link makes, together, for this guest only.
+	execFileSync(
+		'docker',
+		[
+			'exec',
+			'-i',
+			'postgres',
+			'psql',
+			'-U',
+			'postgres',
+			'-d',
+			'shafaq_lcl',
+			'-v',
+			'ON_ERROR_STOP=1',
+			'-v',
+			'host=' + id,
+			'--single-transaction',
+			'-f',
+			'-'
+		],
+		{
+			input: `INSERT INTO identities (provider, subject, user_id, name)
+		VALUES ('telegram', 'playtest-' || :'host', :'host', 'Playtest');
+		UPDATE users SET guest = false WHERE id = :'host';`
+		}
+	);
+	await host.page.reload({ waitUntil: 'networkidle2' });
+	await host.tap(await host.findText(/Profil$/i));
+	await host.tap(await host.find(edit));
+	const tile = await host.find('[role=radiogroup] > ' + camera + ':first-child');
+	await host.findText(/^🐼$/u); // the rest of the picker has loaded too
+	await host.shot(J, 'edit-before');
+	const path = await testPicture(host.page);
+	const [chooser] = await Promise.all([host.page.waitForFileChooser(), host.tap(tile)]);
+	await chooser.accept([path]);
+	const canvas = await host.find('[role=dialog][aria-label="Rasm"] canvas');
+	await sleep(450); // the sheet slides into place before the pointer lands
+	await host.shot(J, 'crop');
+	const initialCrop = await canvas.evaluate((el) =>
+		(el as HTMLCanvasElement).toDataURL('image/jpeg')
+	);
+	const box = await canvas.boundingBox();
+	if (!box) throw new Error('the crop canvas is not on screen');
+	const x = box.x + box.width / 2,
+		y = box.y + box.height / 2;
+	const movedX = x - box.width * 0.14;
+	if (view.phone) {
+		const finger = await host.page.touchscreen.touchStart(x, y);
+		await finger.move(movedX, y);
+		await finger.end();
+	} else {
+		await host.page.mouse.move(x, y);
+		await host.page.mouse.down();
+		await host.page.mouse.move(movedX, y, { steps: 8 });
+		await host.page.mouse.up();
+	}
+	host.taps++;
+	await host.page.waitForFunction(
+		(el, initial) => (el as HTMLCanvasElement).toDataURL('image/jpeg') !== initial,
+		{ timeout: 3000 },
+		canvas,
+		initialCrop
+	);
+	await host.shot(J, 'crop-moved', 'dragged the smile toward the centre');
+	await host.tap(await host.findText(/^Tayyor$/i));
+	await pictureShown(host, camera + '[aria-checked=true] img');
+	await host.page.$eval('#profile-edit', (form) => form.scrollIntoView({ block: 'start' }));
+	await pictureShown(host, '.preview img');
+	await host.shot(J, 'edit-photo');
+	await host.tap(await host.findText(/^Saqlash$/i));
+	await pictureShown(host, edit + ' img');
+	await pictureShown(host, 'nav a[href="/me"] img');
+	await host.shot(J, 'profile');
+
+	grantBarg(id, 100);
+	await host.go('/shop');
+	await host.tap(await host.find('[data-item="frame-zar"]'));
+	await sleep(450); // the buy sheet slides into thumb's reach
+	await host.tap(await host.find('.sheet .act'));
+	await host.find('[data-item="frame-zar"].worn');
+	await host.page.waitForSelector('.sheet', { hidden: true });
+
+	await host.tap(await host.findText(/Do‘stlar$/i));
+	await host.tap(await host.findText(/^Do‘stlarni chaqirish$/i));
+	await sleep(700);
+	const link = await roomInviteLink(host);
+	await friend.open(browser, { sg_coach_done: '1' });
+	friend.begin();
+	await friend.go(link.pathname);
+	await host.find('[aria-label="O‘yinchilar: 2"]');
+	await pictureShown(host, '.players .me ' + framedPhoto);
+	await host.shot(J, 'lobby');
+	await host.tap(await host.findText(/^Boshlash$/i));
+	for (let n = 1; n <= ROOM_CHOICE.rounds; n++) {
+		await Promise.all([host.roundReady(), friend.roundReady()]);
+		await friend.guess(5, 5);
+		await host.guess(80, -60);
+		await host.find('.ring-row', 20000);
+		await sleep(600); // let the result panel finish rising before tapping its keys
+		const last = await host.has('[role=timer][aria-label^="Natijalar:"]');
+		if (n === 1) {
+			// Hold the result while Yandex draws the pins, just as the host can on a phone.
+			await host.tap(await host.find('button[aria-label="To‘xtatish"]'));
+			const next = await host.findText(/^Keyingi raund$|^Natijalar$/i);
+			await pictureShown(host, '.result .pin-player ' + framedPhoto).catch(() =>
+				problems.push(view.name + ' photo: the result map did not show the framed photo pin')
+			);
+			await sleep(3000);
+			await host.shot(J, 'result-1');
+			await host.tap(next);
+		} else {
+			await host.tap(await host.findText(/^Hozir$/i));
+		}
+		if (last) break; // a small pool of demo streets can shorten the room
+	}
+	await Promise.all([
+		pictureShown(host, '.podium ' + framedPhoto),
+		pictureShown(friend, '.podium ' + framedPhoto)
+	]);
+	await sleep(3000); // the steps and scores rise on both phones
+	await host.shot(J, 'podium');
+	await friend.shot(J, 'podium-friend');
+
+	await friend.go('/me/edit');
+	await friend.tap(await friend.find(camera));
+	await friend.find('[role=dialog][aria-label="Rasm qo‘yish uchun kiring"]');
+	await sleep(450);
+	await friend.shot(J, 'guest-camera');
+	await friend.go('/u/' + id);
+	await friend.tap(await friend.findText(/^Shikoyat qilish$/i));
+	await friend.findText(/^Odobsiz rasm$/i);
+	await sleep(450);
+	await friend.shot(J, 'report');
+
+	await host.go('/me/edit');
+	await pictureShown(host, '.preview img');
+	await host.tap(await host.findText(/^🐼$/u));
+	const note = await host.find('.avatars + .field-note');
+	if ((await note.evaluate((el) => el.textContent)) !== 'Saqlasangiz, rasm o‘chiriladi.')
+		throw new Error('the photo removal note is missing');
+	await note.scrollIntoView();
+	await host.shot(J, 'emoji-note');
+	await host.tap(await host.findText(/^Saqlash$/i));
+	const pen = await host.find(edit);
+	if (!(await pen.evaluate((el) => el.textContent?.includes('🐼'))))
+		throw new Error('the saved panda is missing from Profil');
+	await host.shot(J, 'back-to-emoji');
+	await host.tap(pen);
+	await host.findText(/^Rasm$/i);
+	await host.find('[role=radio][aria-checked=true]');
+	await host.shot(J, 'emoji-picker', 'the camera tile is back beside the chosen emoji');
 	await friend.page.close();
 	await host.page.close();
 }
@@ -2552,6 +2783,7 @@ const JOURNEYS = {
 	challenge,
 	missed,
 	shop,
+	photo,
 	s6,
 	learn,
 	mahallas,
