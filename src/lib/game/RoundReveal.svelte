@@ -34,6 +34,8 @@
 		ondone?: () => void;
 		earned?: Schemas['Earned'][]; // Barg this guess earned
 		children?: Snippet;
+		// a duel: the band over the map has the numbers, so no big score and no crowd's line
+		plain?: boolean;
 	}
 	let {
 		n,
@@ -53,7 +55,8 @@
 		fiveK = score === 5000,
 		ondone,
 		earned = [],
-		children
+		children,
+		plain = false
 	}: Props = $props();
 	const forStreet = $derived(earned.find((e) => e.reason === 'street'));
 	const others = $derived(earned.filter((e) => e.reason !== 'street'));
@@ -62,7 +65,7 @@
 	const perfect = $derived(guessed && verdictKey(score) === 'perfect');
 	// next to the ring: how this guess stands against the average
 	const vsCrowd = $derived(
-		guessed && !late && km != null && crowd != null ? crowdGap(crowd, km) : null
+		guessed && !late && !plain && km != null && crowd != null ? crowdGap(crowd, km) : null
 	);
 	// the game's whole point, said when it happens: a street guessed within 500 m is learned
 	const learned = $derived(guessed && km != null && km <= 0.5 && !!place.street);
@@ -93,6 +96,8 @@
 			setTimeout(sfxFanfare, 350);
 		} else if (!fiveK && !stars) setTimeout(sfxFar, 200);
 		if (learned) setTimeout(sfxLearned, 900);
+		// no count to wait for: the result is told as soon as it lands
+		if (plain) setTimeout(() => ondone?.(), 350);
 	});
 </script>
 
@@ -107,7 +112,9 @@
 		<Stars n={stars} {go} delay={200} quiet={fiveK && score !== 5000} />
 	</div>
 
-	<ScoreCount {score} {base} {hints} {cost} max={5000} {go} {ondone} delay={350} />
+	{#if !plain}
+		<ScoreCount {score} {base} {hints} {cost} max={5000} {go} {ondone} delay={350} />
+	{/if}
 
 	<div class="facts">
 		<p class="far" class:nopin={!far}>

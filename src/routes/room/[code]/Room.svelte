@@ -46,6 +46,20 @@
 	import RaceEnd from '#lib/learn/RaceEnd.svelte';
 	import RoomEndLayout from '#lib/game/RoomEndLayout.svelte';
 	import { roomQuizLoader, type QuizData } from '#lib/learn/load.js';
+	import DuelSeats from '#lib/game/duel/DuelSeats.svelte';
+	import DuelSwitch from '#lib/game/duel/DuelSwitch.svelte';
+	import DuelHud from '#lib/game/duel/DuelHud.svelte';
+	import DuelBand from '#lib/game/duel/DuelBand.svelte';
+	import DuelEnd from '#lib/game/duel/DuelEnd.svelte';
+	import type { BarSide } from '#lib/game/duel/HealthBar.svelte';
+	import {
+		duelDecided,
+		duelOutcome,
+		duelPair,
+		duelRows,
+		healthBefore,
+		type DuelSide
+	} from '#lib/game/duel/duel.js';
 	import { quizName } from '#lib/learn/name.js';
 	import ShareSheet from '#lib/components/ShareSheet.svelte';
 	import {
@@ -84,6 +98,26 @@
 	const colorOf = (id: string) => playerColor(players.findIndex((p) => p.id === id));
 	const nameOf = (id: string) => players.find((p) => p.id === id);
 	const roomUrl = $derived(`${location.origin}/room/${code}`);
+
+	// ---------- a duel (P1111 5.1) ----------
+	// The room plays one against one: its own screens (src/lib/game/duel/) over the street
+	// rounds, which stay the room's own. A duel needs exactly two players in the room.
+	const duel = $derived(st?.duel);
+	const present = $derived(players.filter((p) => !p.left).length);
+	const duelShort = $derived(!!duel && present !== 2);
+	const barOf = (s: DuelSide): BarSide => ({
+		player: nameOf(s.player),
+		health: s.health,
+		multiplier: s.multiplier,
+		ring: colorOf(s.player),
+		you: s.player === st?.you
+	});
+	/** The two bars as this phone shows them, its own player on the left. */
+	function barsOf(sides: DuelSide[] | undefined): [BarSide, BarSide] | null {
+		const pair = sides && st ? duelPair(sides, st.you) : null;
+		return pair ? [barOf(pair[0]), barOf(pair[1])] : null;
+	}
+	const duelBars = $derived(barsOf(duel?.sides));
 
 	// ---------- the room ----------
 	onMount(() => {
@@ -359,7 +393,28 @@
 			: []
 	);
 	const lastCrowd = $derived(last ? crowdKm(last.scores) : undefined);
-	const gameOver = $derived(!!st && st.rules.rounds > 0 && st.results.length >= st.rules.rounds);
+	const gameOver = $derived(
+		!!st &&
+			(st.duel
+				? duelDecided(st.duel, last?.n ?? 0, last?.duel)
+				: st.rules.rounds > 0 && st.results.length >= st.rules.rounds)
+	);
+	// a duel's round result: the band over the map, from what the round did
+	const lastBand = $derived.by(() => {
+		const hit = st?.duel ? last?.duel : undefined;
+		const pair = hit && st ? duelPair(hit.sides, st.you) : null;
+		if (!hit || !last || !pair) return null;
+		const ids = [pair[0].player, pair[1].player] as const;
+		const score = (id: string) => last.scores.find((x) => x.player === id)?.score ?? 0;
+		return {
+			key: `${st?.games}:${last.n}`,
+			pair: [barOf(pair[0]), barOf(pair[1])] as [BarSide, BarSide],
+			before: [healthBefore(hit, ids[0]), healthBefore(hit, ids[1])] as [number, number],
+			scores: [score(ids[0]), score(ids[1])] as [number, number],
+			loser: (!hit.loser || hit.hit <= 0 ? null : hit.loser === ids[0] ? 0 : 1) as 0 | 1 | null,
+			hit
+		};
+	});
 	// the points a player's hints took in this game (free hints take none)
 	const hintCostOf = (id: string) =>
 		(st?.results ?? []).reduce((n, r) => {
@@ -377,7 +432,7 @@
 			.filter((r, i) => finalPick === null || i === finalPick)
 			.flatMap((r) =>
 				r.scores
-					.filter((s) => finalPick !== null || s.player === st?.you)
+					.filter((s) => finalPick !== null || !!st?.duel || s.player === st?.you)
 					.map((s) => ({
 						actual: r.actual,
 						heading: r.heading,
@@ -407,6 +462,20 @@
 			};
 		})
 	);
+
+	// the end of a duel: the winner, then the duel round by round
+	const duelEnd = $derived.by(() => {
+		if (!st?.duel?.over || st.phase !== 'final') return null;
+		const sides = st.duel.sides.length >= 2 ? st.duel.sides : st.results.at(-1)?.duel?.sides;
+		const pair = sides ? duelPair(sides, st.you) : null;
+		if (!pair) return null;
+		return {
+			pair: [barOf(pair[0]), barOf(pair[1])] as [BarSide, BarSide],
+			outcome: duelOutcome(st.duel, st.you),
+			winner: st.duel.winner ? nameOf(st.duel.winner) : undefined,
+			rows: duelRows(st.results, [pair[0].player, pair[1].player])
+		};
+	});
 
 	// ---------- a race at a quiz (P1111 3.6) ----------
 	// A single load feeds the lobby's map and invite, then the race.
@@ -492,6 +561,23 @@
 			);
 		});
 		picked = true;
+	}
+
+	// the host's switch: the room becomes a duel, or goes back to everyone against everyone
+	async function setDuel(on: boolean) {
+		const room = link;
+		if (!room || !st || !isHost || busy || changingMap || st.phase !== 'lobby') return;
+		const body = { map: st.map.slug, rules: { ...st.rules, rounds: desiredRounds }, duel: on };
+		busy = true;
+		try {
+			await room.act(() =>
+				call(api().POST('/v1/rooms/{code}/rules', { params: { path: { code } }, body }))
+			);
+		} catch (e) {
+			showToast(t(errorKey(e)), 3500);
+		} finally {
+			busy = false;
+		}
 	}
 
 	function openSettings() {
@@ -674,7 +760,8 @@
 				no_room: 'err_no_room',
 				room_full: 'err_full',
 				banned: 'bannedText',
-				not_host: 'err_not_host'
+				not_host: 'err_not_host',
+				duel_two: 'err_duel_two'
 			};
 			return keys[e.code] ?? 'err_other';
 		}
@@ -723,53 +810,72 @@
 	<div class="map-page lobby-page">
 		<div class="lobby-top"><GameBar /></div>
 		<main class="lobby">
-			<section class="players" aria-label={t('players')}>
-				{#if players.length}
-					<div class="players-count" aria-label={t('players') + ': ' + players.length}>
-						<span aria-hidden="true">👥</span> <b class="d">{fmtNum(players.length)}</b>
-					</div>
-				{/if}
-				<ul>
-					{#each players as p, i (p.id)}
-						<li class:off={!p.online} class:me={p.id === st.you}>
-							{#snippet face()}
-								<Face player={p} class="ring" ring={playerColor(i)}
-									><em class="pc"></em>{#if p.id === st?.host}<span class="crown" aria-hidden="true"
-											>👑</span
-										>{/if}
-								</Face>
-								<span class="name" use:fitPlayerName={p.name}
-									>{#if p.guest && p.id === st?.you}{@const cut =
-											p.name.lastIndexOf(' ') + 1}{p.name.slice(0, cut)}<span class="nowrap"
-											>{p.name.slice(cut)}&nbsp;<svg
-												class="icon pencil"
-												viewBox="0 0 24 24"
-												aria-hidden="true"><path d="m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4" /></svg
-											></span
-										>{:else}{p.name}{/if}</span
-								>
-							{/snippet}
-							{#if p.id === st.you || isHost}
-								<button
-									class="player"
-									onclick={() => (p.id === st?.you ? startNaming() : (target = p))}
-									aria-label={p.id === st.you ? t('changeName') : p.name + ': ' + t('playerMenu')}
-									>{@render face()}</button
-								>
-							{:else}
-								<a class="player" href={'/u/' + p.id}>{@render face()}</a>
-							{/if}
-						</li>
-					{/each}
-					{#if players.length < st.maxPlayers}
-						<li class="slot">
-							<button class="player" onclick={() => invite()} aria-label={t('inviteTitle')}>
-								<span class="avatar empty">{@render inviteIcon()}</span>
-							</button>
-						</li>
+			{#if st.duel}
+				<!-- a duel (P1111 5.1): two seats facing each other, VS between them -->
+				<DuelSeats
+					host={hostP}
+					friend={players.find((p) => p.id !== st?.host && !p.left)}
+					you={st.you}
+					crowded={present > 2}
+					{colorOf}
+					onseat={(p) =>
+						p.id === st?.you ? startNaming() : isHost ? (target = p) : goto('/u/' + p.id)}
+					oninvite={() => invite()}
+					{inviteIcon}
+					{code}
+					{copied}
+					onqr={() => (qrOpen = true)}
+				/>
+			{:else}
+				<section class="players" aria-label={t('players')}>
+					{#if players.length}
+						<div class="players-count" aria-label={t('players') + ': ' + players.length}>
+							<span aria-hidden="true">👥</span> <b class="d">{fmtNum(players.length)}</b>
+						</div>
 					{/if}
-				</ul>
-			</section>
+					<ul>
+						{#each players as p, i (p.id)}
+							<li class:off={!p.online} class:me={p.id === st.you}>
+								{#snippet face()}
+									<Face player={p} class="ring" ring={playerColor(i)}
+										><em class="pc"></em>{#if p.id === st?.host}<span
+												class="crown"
+												aria-hidden="true">👑</span
+											>{/if}
+									</Face>
+									<span class="name" use:fitPlayerName={p.name}
+										>{#if p.guest && p.id === st?.you}{@const cut =
+												p.name.lastIndexOf(' ') + 1}{p.name.slice(0, cut)}<span class="nowrap"
+												>{p.name.slice(cut)}&nbsp;<svg
+													class="icon pencil"
+													viewBox="0 0 24 24"
+													aria-hidden="true"><path d="m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4" /></svg
+												></span
+											>{:else}{p.name}{/if}</span
+									>
+								{/snippet}
+								{#if p.id === st.you || isHost}
+									<button
+										class="player"
+										onclick={() => (p.id === st?.you ? startNaming() : (target = p))}
+										aria-label={p.id === st.you ? t('changeName') : p.name + ': ' + t('playerMenu')}
+										>{@render face()}</button
+									>
+								{:else}
+									<a class="player" href={'/u/' + p.id}>{@render face()}</a>
+								{/if}
+							</li>
+						{/each}
+						{#if players.length < st.maxPlayers}
+							<li class="slot">
+								<button class="player" onclick={() => invite()} aria-label={t('inviteTitle')}>
+									<span class="avatar empty">{@render inviteIcon()}</span>
+								</button>
+							</li>
+						{/if}
+					</ul>
+				</section>
+			{/if}
 
 			{#if st.quiz}
 				<!-- "Do‘stlar bilan" (P1111 3.6): the quiz's map and card where the picker and the rules are -->
@@ -794,7 +900,14 @@
 					shared
 				/>
 
-				{#snippet facts()}<RulesFacts choice={choiceFrom(st.rules, st.map.slug)} />{/snippet}
+				{#if isHost}
+					<DuelSwitch on={!!st.duel} disabled={busy || changingMap} onchange={setDuel} />
+				{/if}
+
+				{#snippet facts()}<RulesFacts
+						choice={choiceFrom(st.rules, st.map.slug)}
+						duel={st.duel?.start}
+					/>{/snippet}
 				{#if isHost}
 					<button
 						class="rules"
@@ -810,7 +923,8 @@
 				{/if}
 			{/if}
 
-			<section class="invite">
+			<!-- a duel's free seat is its invite, with the plate under it -->
+			<section class="invite" hidden={!!st.duel}>
 				<button
 					class="btn invite-btn"
 					class:btn-sky={isHost && players.length < 2}
@@ -841,7 +955,7 @@
 			</section>
 
 			<div class="lobby-links">
-				{#if isHost}
+				{#if isHost && !(st.duel && present > 1)}
 					<button class="link-btn" onclick={() => (codeOpen = true)}>{t('haveCode')}</button>
 				{/if}
 				{#if st.joined}<button class="link-btn leave" onclick={leave}>{t('leave')}</button>{/if}
@@ -851,13 +965,13 @@
 				{#if !st.joined}
 					<p class="wait"><span class="spinner"></span>{t('connecting')}</p>
 				{:else if isHost}
-					<!-- a race needs a friend in: alone, its key is dimmed -->
+					<!-- a race needs a friend in, a duel exactly one: until then its key is dimmed -->
 					<button
 						class="btn btn-play"
-						class:btn-primary={players.length > 1}
-						class:btn-chip={players.length < 2}
+						class:btn-primary={players.length > 1 && !duelShort}
+						class:btn-chip={players.length < 2 || duelShort}
 						onclick={() => hostAct('/v1/rooms/{code}/start')}
-						disabled={busy || changingMap || changingQuiz || raceAlone}
+						disabled={busy || changingMap || changingQuiz || raceAlone || duelShort}
 					>
 						<span class="lbl">{busy ? t('starting') : t('start')}</span>
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" /></svg>
@@ -908,7 +1022,7 @@
 			map={st.map}
 			bbox={st.map.bbox as BBox}
 			n={round?.n ?? st.results.length}
-			rounds={st.rules.rounds}
+			rounds={st.duel ? 0 : st.rules.rounds}
 			{dots}
 			total={me?.total ?? 0}
 			hints={round?.hints ?? []}
@@ -916,31 +1030,20 @@
 			{status}
 			{guess}
 			guessLabel={local === 'waiting' && round
-				? `${t('waitOthers')} · ${round.answered}/${round.players}`
+				? duelBars
+					? t('duelThinking', { name: duelBars[1].player?.name ?? '' })
+					: `${t('waitOthers')} · ${round.answered}/${round.players}`
 				: undefined}
 			onpick={pick}
 			onguess={submit}
 			onhint={useHint}
 			ontimeup={submit}
 			onleave={leave}
+			hud={duelBars ? undefined : playersHud}
+			banner={duelBars ? duelHud : undefined}
 		>
-			{#snippet hud(clock: Snippet | null)}
-				{#if round}
-					<div class="chip players-chip" title={t('players')}>
-						<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"
-							><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.3 3-5 6-5s5.4 1.7 6 5" /><circle
-								cx="17"
-								cy="9"
-								r="2.5"
-							/><path d="M16.5 14c2.4.2 4 1.7 4.5 4.5" /></svg
-						>
-						<span class="chip-value">{round.answered}/{round.players}</span>
-						{@render clock?.()}
-					</div>
-				{/if}
-			{/snippet}
 			{#snippet waitingExtra()}
-				{#if me?.guest}<span class="waiting-name"
+				{#if me?.guest && !st.duel}<span class="waiting-name"
 						><RenameButton name={t('yourName', { name: me.name })} onclick={startNaming} /></span
 					>{/if}
 			{/snippet}
@@ -957,7 +1060,7 @@
 		{/if}
 
 		{#if st.phase === 'result' && last}
-			<ResultLayout legend="actual">
+			<ResultLayout legend="actual" band={lastBand ? duelBand : undefined}>
 				{#snippet map()}
 					<ResultMap
 						bbox={st.map.bbox as BBox}
@@ -981,7 +1084,7 @@
 				<div class="result-picks"><MapPicks map={st.map} on="panel" /></div>
 				<RoundReveal
 					n={last.n}
-					rounds={st.rules.rounds}
+					rounds={st.duel ? 0 : st.rules.rounds}
 					score={myLast?.score ?? 0}
 					base={myLast?.base}
 					hints={myLast?.hintsUsed}
@@ -996,31 +1099,9 @@
 					ondone={() => (countedRound = perfectRound)}
 					fiveK={scorers.length > 0}
 					earned={myLast?.earned ?? []}
-				>
-					<ol class="table">
-						{#each lastRows as s, i (s.player)}
-							{@const p = nameOf(s.player)}
-							<li class:me={s.player === st.you} style:animation-delay={`${700 + i * 80}ms`}>
-								<span class="pos">{i + 1}</span>
-								<Face player={p} class="ring" ring={colorOf(s.player)}><em class="pc"></em></Face>
-								<span class="name"
-									>{#if p?.guest && p.id === st.you}<RenameButton
-											name={p.name}
-											onclick={startNaming}
-											row
-										/>{:else}{p?.name ?? '—'}{/if}</span
-								>
-								<span class="km">{s.km != null ? fmtDistance(s.km) : '—'}</span>
-								{#if s.base}
-									<span class="cut pill" title={t('hintsTaken', { n: s.hintsUsed })}
-										>💡 <s>{fmtNum(s.base)}</s></span
-									>
-								{/if}
-								<b>+{fmtNum(s.score)}</b>
-							</li>
-						{/each}
-					</ol>
-				</RoundReveal>
+					children={st.duel ? undefined : roundTable}
+					plain={!!st.duel}
+				/>
 				{#snippet actions()}
 					{#if st.nextMs != null}
 						<div class="row ring-row">
@@ -1059,7 +1140,7 @@
 					{:else}
 						<p class="wait"><span class="spinner"></span>{t('waitHostNext')}</p>
 					{/if}
-					{#if isHost && !st.rules.rounds}
+					{#if isHost && !st.rules.rounds && !st.duel}
 						<button
 							class="btn btn-ghost"
 							onclick={() => hostAct('/v1/rooms/{code}/next', true)}
@@ -1071,17 +1152,29 @@
 		{/if}
 
 		{#if st.phase === 'final'}
-			<RoomEndLayout>
+			<RoomEndLayout short={!!duelEnd}>
 				{#snippet body()}
-					<MapPicks map={st.map} />
-					<Podium
-						{standings}
-						you={st.you ?? ''}
-						{colorOf}
-						costOf={hintCostOf}
-						onrename={me?.guest ? startNaming : undefined}
-					/>
-					<EndStreets rounds={endRounds} bind:pick={finalPick} delay={2300} />
+					{#if duelEnd}
+						<!-- a duel's end in place of the podium (P1111 5.1) -->
+						<DuelEnd
+							pair={duelEnd.pair}
+							outcome={duelEnd.outcome}
+							winner={duelEnd.winner}
+							rows={duelEnd.rows}
+							start={st.duel?.start ?? 0}
+							bind:pick={finalPick}
+						/>
+					{:else}
+						<MapPicks map={st.map} />
+						<Podium
+							{standings}
+							you={st.you ?? ''}
+							{colorOf}
+							costOf={hintCostOf}
+							onrename={me?.guest ? startNaming : undefined}
+						/>
+						<EndStreets rounds={endRounds} bind:pick={finalPick} delay={2300} />
+					{/if}
 				{/snippet}
 				{#snippet side()}<ResultMap
 						bbox={st.map.bbox as BBox}
@@ -1090,7 +1183,7 @@
 					/>{/snippet}
 				{#snippet actions()}
 					{#snippet shareKey()}
-						{#if st.yourGame}
+						{#if st.yourGame && !st.duel}
 							<button class="btn btn-chip share-btn" disabled={inviting} onclick={shareResults}>
 								<svg viewBox="0 0 24 24"
 									><path
@@ -1121,7 +1214,7 @@
 <Sheet open={settingsOpen} onclose={() => (settingsOpen = false)} title={t('changeRules')}>
 	{#if choice}
 		<div class="sheet-body">
-			<RulesForm bind:choice canMove={st?.map.canMove ?? true} />
+			<RulesForm bind:choice canMove={st?.map.canMove ?? true} duel={!!st?.duel} />
 			<button class="btn btn-primary" onclick={saveSettings} disabled={busy}
 				><span class="lbl">{t('save')}</span></button
 			>
@@ -1189,8 +1282,28 @@
 	</Sheet>
 {/snippet}
 {#if !(st?.phase === 'final' && st.race && st.quiz)}
-	{@render roomMenu()}
+	{@render roomMenu(st?.duel && st.phase === 'final' && st.yourGame ? shareRow : undefined)}
 {/if}
+
+<!-- a duel's end shares under ⋯, not with a key of its own -->
+{#snippet shareRow(close: () => void)}
+	<button
+		disabled={inviting}
+		onclick={() => {
+			close();
+			shareResults();
+		}}
+	>
+		<span class="tile" aria-hidden="true"
+			><svg viewBox="0 0 24 24"
+				><path
+					d="M12 15V3.5M7.5 8 12 3.5 16.5 8M5 12.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-6.5"
+				/></svg
+			></span
+		>
+		{t('challengeFriend')}
+	</button>
+{/snippet}
 
 <Sheet open={!!target} onclose={() => (target = null)} title={target?.name}>
 	<div class="sheet-body">
@@ -1219,15 +1332,15 @@
 		{#if isHost}
 			<button
 				class="btn again"
-				class:btn-primary={!raceAlone}
-				class:btn-chip={raceAlone}
+				class:btn-primary={!raceAlone && !duelShort}
+				class:btn-chip={raceAlone || duelShort}
 				onclick={() => hostAct('/v1/rooms/{code}/start')}
-				disabled={busy || raceAlone}
+				disabled={busy || raceAlone || duelShort}
 			>
 				<svg viewBox="0 0 24 24"
 					><path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3L3.5 8.3M3.5 3.5v4.8h4.8" /></svg
 				>
-				<span class="lbl">{busy ? t('starting') : t('playAgain')}</span>
+				<span class="lbl">{busy ? t('starting') : st?.duel ? t('duelAgain') : t('playAgain')}</span>
 			</button>
 		{:else}
 			<p class="wait end-wait">
@@ -1257,6 +1370,72 @@
 	</div>
 {/snippet}
 
+<!-- a room's players' chip over the street, carrying the clock: "👥 1/2 · 0:45" -->
+{#snippet playersHud(clock: Snippet | null)}
+	{#if round}
+		<div class="chip players-chip" title={t('players')}>
+			<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"
+				><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.6-3.3 3-5 6-5s5.4 1.7 6 5" /><circle
+					cx="17"
+					cy="9"
+					r="2.5"
+				/><path d="M16.5 14c2.4.2 4 1.7 4.5 4.5" /></svg
+			>
+			<span class="chip-value">{round.answered}/{round.players}</span>
+			{@render clock?.()}
+		</div>
+	{/if}
+{/snippet}
+
+<!-- a round's table: everyone's guess, best first (a duel's band says it instead) -->
+{#snippet roundTable()}
+	<ol class="table">
+		{#each lastRows as s, i (s.player)}
+			{@const p = nameOf(s.player)}
+			<li class:me={s.player === st?.you} style:animation-delay={`${700 + i * 80}ms`}>
+				<span class="pos">{i + 1}</span>
+				<Face player={p} class="ring" ring={colorOf(s.player)}><em class="pc"></em></Face>
+				<span class="name"
+					>{#if p?.guest && p.id === st?.you}<RenameButton
+							name={p.name}
+							onclick={startNaming}
+							row
+						/>{:else}{p?.name ?? '—'}{/if}</span
+				>
+				<span class="km">{s.km != null ? fmtDistance(s.km) : '—'}</span>
+				{#if s.base}
+					<span class="cut pill" title={t('hintsTaken', { n: s.hintsUsed })}
+						>💡 <s>{fmtNum(s.base)}</s></span
+					>
+				{/if}
+				<b>+{fmtNum(s.score)}</b>
+			</li>
+		{/each}
+	</ol>
+{/snippet}
+
+<!-- a duel's health over the street, and its round result over the map -->
+{#snippet duelHud(left: number | null)}
+	{#if duelBars && st?.duel}
+		<DuelHud pair={duelBars} start={st.duel.start} n={round?.n ?? st.results.length} {left} />
+	{/if}
+{/snippet}
+{#snippet duelBand()}
+	{#if lastBand && st?.duel}
+		{#key lastBand.key}
+			<DuelBand
+				pair={lastBand.pair}
+				before={lastBand.before}
+				scores={lastBand.scores}
+				hit={lastBand.hit}
+				loser={lastBand.loser}
+				n={last?.n ?? 0}
+				start={st.duel.start}
+			/>
+		{/key}
+	{/if}
+{/snippet}
+
 {#snippet inviteIcon()}
 	<svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
 		<circle cx="9" cy="8" r="3.4" />
@@ -1275,8 +1454,8 @@
 	.lobby {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: auto minmax(0, 1fr) repeat(5, auto);
-		grid-template-areas: 'players' 'map' 'place' 'rules' 'invite' 'links' 'go';
+		grid-template-rows: auto minmax(0, 1fr) repeat(6, auto);
+		grid-template-areas: 'players' 'map' 'place' 'duel' 'rules' 'invite' 'links' 'go';
 		padding: 0 16px 4px;
 	}
 	.lobby > :global(.picker-place) {
@@ -1296,6 +1475,13 @@
 	}
 	.lobby > :global(.quiz-streets) {
 		grid-area: rules;
+	}
+	/* a duel: its two seats where the faces are, the host's switch over the rules */
+	.lobby > :global(.duel-seats) {
+		grid-area: players;
+	}
+	.lobby > :global(.duel-switch) {
+		grid-area: duel;
 	}
 	.players {
 		grid-area: players;
@@ -1764,6 +1950,7 @@
 	}
 	.end-actions .row {
 		display: flex;
+		justify-content: flex-end;
 		gap: 10px;
 	}
 	.end-actions .row :global(.btn) {
@@ -1893,11 +2080,12 @@
 		.lobby {
 			padding: 0;
 			grid-template-columns: minmax(260px, 350px) minmax(0, 1fr);
-			grid-template-rows: 1fr auto minmax(0, max-content) repeat(4, auto) 1fr;
+			grid-template-rows: 1fr auto minmax(0, max-content) repeat(5, auto) 1fr;
 			grid-template-areas:
 				'. map'
 				'players map'
 				'place map'
+				'duel map'
 				'rules map'
 				'invite map'
 				'links map'

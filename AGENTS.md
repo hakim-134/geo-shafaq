@@ -78,6 +78,8 @@ to keep playing, real numbers only.
   no new colours, fonts or one-off button styles. Each screen keeps its own styles in its
   component.
 - **Phones first**: every screen must work at 360–430 px wide, in light and dark theme.
+- **A duel** (decision 0038) is `src/lib/game/duel/` (its maths in `duel.ts`, its screens);
+  `Room.svelte` only chooses; normal rooms never branch on it.
 - **A room's quiz race** (decision 0035) is `src/lib/learn/QuizLobby.svelte`, `QuizRace.svelte`,
   `QuizSession`'s race mode, `RaceEnd.svelte` (its podium) and `RaceReview.svelte` (its questions);
   `Room.svelte` only chooses. Street screens never branch on it.

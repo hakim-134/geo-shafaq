@@ -1382,7 +1382,8 @@ export interface components {
              * @description no_session | not_found | bad_input | wrong_phase | round_running | game_over |
              *     no_panorama | daily_cap | too_far | rate_limited | banned | bad_name |
              *     last_identity | bad_login | not_configured | internal; for photos guest_photo |
-             *     bad_photo | photo_blocked | too_big; for rooms no_room |
+             *     bad_photo | photo_blocked | too_big; for a duel duel_two (it needs exactly two
+             *     players: turning it on, starting it); for rooms no_room |
              *     room_full | kicked | not_host | not_in_room | too_many_rooms.
              *     banned: the player is banned and cannot start games.
              *     daily_cap: the game's panorama providers reached today's budget (`DAILY_CAPS`);
@@ -2167,6 +2168,60 @@ export interface components {
         RoomRules: {
             map: string;
             rules?: components["schemas"]["Rules"];
+            /**
+             * @description P1111 5.1: the room plays a duel, two players until one's health is gone. Absent:
+             *     unchanged. Turning it on with more than two players in the room is `duel_two` (409).
+             */
+            duel?: boolean;
+        };
+        /**
+         * @description A duel (P1111 5.1, GeoGuessr's way). Both start with `start` health. After each round the
+         *     lower score loses (higher − lower) × the higher scorer's own multiplier, rounded; a tie
+         *     hurts nobody. Every round won, and a tie for both, adds 0.5 to the multiplier (×1 at
+         *     first; it never goes down). No clock until the first guess; then the other has 15 s, and
+         *     at the deadline a placed pin counts as the guess, no pin scores 0. The duel ends when a
+         *     health reaches 0 (phase `final`), when a player leaves (the other wins), or after round
+         *     30 (the higher health wins; equal: a draw).
+         */
+        RoomDuel: {
+            /** @description Each player's health at the start: 6 000. */
+            start: number;
+            /** @description The two players, the host first. */
+            sides: components["schemas"]["DuelSide"][];
+            /**
+             * Format: uuid
+             * @description Set when it is over; absent on a draw or while it goes on.
+             */
+            winner?: string;
+            /** @description The duel has ended (phase `final`). */
+            over?: boolean;
+        };
+        DuelSide: {
+            /** Format: uuid */
+            player: string;
+            /** @description Health now, 0 to `start`. */
+            health: number;
+            /**
+             * Format: double
+             * @description 1, 1.5, 2 …: what this player's next won round hits with.
+             */
+            multiplier: number;
+        };
+        /** @description What one round of a duel did. Health and multipliers are as they are after it. */
+        DuelHit: {
+            /**
+             * Format: uuid
+             * @description Who lost health; absent on a tie.
+             */
+            loser?: string;
+            /** @description Health the loser lost (0 on a tie). */
+            hit: number;
+            /**
+             * Format: double
+             * @description The multiplier the hit was made with (the winner's, before the round's +0.5).
+             */
+            multiplier: number;
+            sides: components["schemas"]["DuelSide"][];
         };
         RoomNext: {
             /** @description End the game now. */
@@ -2237,6 +2292,8 @@ export interface components {
             quiz?: components["schemas"]["RoomQuiz"];
             /** @description The race, while it is on and on its podium (`playing`, `final`). */
             race?: components["schemas"]["RoomRace"];
+            /** @description Set while the room is a duel (in the lobby too): the health, the multipliers and, at the end, the winner. `rules.rounds` does not apply. */
+            duel?: components["schemas"]["RoomDuel"];
         };
         RoomPlayer: {
             /** Format: uuid */
@@ -2266,6 +2323,7 @@ export interface components {
             view: components["schemas"]["PanoView"];
             /** @description Someone's viewer opened it; the clock runs. */
             shown: boolean;
+            /** @description In a duel: absent until the first guess, then the other player's 15 s. */
             remainingMs?: number;
             /** @description The caller's hints in this round. */
             hints: components["schemas"]["Hint"][];
@@ -2285,6 +2343,7 @@ export interface components {
             heading?: number;
             place: components["schemas"]["PlaceInfo"];
             scores: components["schemas"]["RoomScore"][];
+            duel?: components["schemas"]["DuelHit"];
         };
         RoomScore: {
             /** Format: uuid */

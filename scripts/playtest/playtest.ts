@@ -17,7 +17,9 @@
 // the skins in a game, the frame in a room, a challenge won on the framed player's board),
 // world (Uzbekistan → Asia → Europe and back, Asia's countries, world flags and capitals,
 // Europe's flag keys, then a timed Africa quiz), photo (crop a photo → profile → room and both
-// podiums → a guest's camera and report sheet → back to an emoji).
+// podiums → a guest's camera and report sheet → back to an emoji), duel (the host turns on "Duel" in
+// Do‘stlar, a friend comes by the link, rounds until a health is gone: the bars, the 15 s clock, the
+// hit band, one round the friend skips, the end on both phones, a round row, "Yana duel").
 //
 // Chrome runs headless with --disable-gpu (local.md §3) and a throwaway profile deleted at the
 // end, so the demo switch never reaches the owner's own Chrome. Screenshots, steps.json (the
@@ -40,7 +42,7 @@ const { values: args } = parseArgs({
 		views: { type: 'string', default: 'phone-light,phone-dark,laptop,laptop-dark' },
 		only: {
 			type: 'string',
-			default: 'solo,room,places,challenge,missed,shop,learn,mahallas,mavzes,world,photo'
+			default: 'solo,room,duel,places,challenge,missed,shop,learn,mahallas,mavzes,world,photo'
 		},
 		chrome: { type: 'string', default: process.env.CHROME ?? '/usr/bin/google-chrome' }
 	}
@@ -711,6 +713,143 @@ async function room(browser: Browser, view: View, dir: string) {
 	await host.tap(await host.find('.again:not([disabled])'));
 	await Promise.all(all.map((p) => p.roundReady()));
 	await friend2.shot(J, 'again', 'a friend, taken into the new game by itself');
+	for (const p of all) await p.page.close();
+}
+
+// A duel: two players, 6 000 health each. The host is close, the friend far (his guess is sent to
+// the other side of the world), so the friend's health falls; one middle round the friend does not
+// guess and the 15 s deadline passes.
+async function duel(browser: Browser, view: View, dir: string) {
+	const J = 'duel';
+	const host = new Player(view, 'host', dir);
+	const friend = new Player(view, 'friend', dir);
+	await host.open(browser, { sg_choice: JSON.stringify(ROOM_CHOICE), sg_coach_done: '1' });
+	await friend.open(browser, { sg_coach_done: '1' });
+	// the friend's guesses land far away (the host's are real taps on the map)
+	await friend.page.setRequestInterception(true);
+	friend.page.on('request', (r) =>
+		r.method() === 'POST' && /\/guess$/.test(r.url())
+			? r.continue({ postData: JSON.stringify({ pos: { lat: -30, lon: 20 } }) })
+			: r.continue()
+	);
+	const all = [host, friend];
+
+	host.begin();
+	await host.go('/');
+	await host.find('.picker-map path[data-slug]');
+	await host.tap(await host.findText(/(?:^|\s)Do‘stlar$/i));
+	await host.page.waitForFunction(() => location.pathname.startsWith('/room/'), { timeout: 15000 });
+	await host.findText(/^Boshlash$/i);
+	await host.tap(await host.find('.duel-switch'));
+	await host.page.waitForSelector('.duel-seats', { visible: true, timeout: 10000 });
+	await sleep(1200);
+	await host.shot(J, 'lobby-duel', 'two seats, VS, the empty seat is the invite');
+
+	await host.tap(await host.find('.duel-seats .seat.empty'));
+	await sleep(700);
+	const shownLink = await roomInviteLink(host);
+	friend.begin();
+	await friend.go(shownLink.pathname);
+	await host.page.waitForFunction(
+		() => document.querySelectorAll('.duel-seats .seat:not(.empty)').length === 2,
+		{ timeout: 15000 }
+	);
+	await sleep(1500);
+	await host.shot(J, 'lobby-two');
+	await friend.shot(J, 'lobby-friend');
+	await host.tap(await host.findText(/^Boshlash$/i));
+
+	const state = (p: Player) =>
+		p.page.evaluate(() => {
+			const vis = (s: string) => {
+				const el = document.querySelector(s);
+				if (!el) return false;
+				const b = el.getBoundingClientRect();
+				return b.width > 0 && b.height > 0;
+			};
+			if (vis('.duel-end')) return 'end';
+			if (vis('.band')) return 'result';
+			if (vis('.duel-hud')) return 'round';
+			return 'other';
+		});
+	async function until(p: Player, want: string, ms: number) {
+		const t0 = Date.now();
+		while (Date.now() - t0 < ms) {
+			if ((await state(p)) === want) return true;
+			await sleep(400);
+		}
+		return false;
+	}
+	let ended = false;
+	let skipped = false;
+	for (let n = 1; n <= 12; n++) {
+		await Promise.all(all.map((p) => p.roundReady()));
+		if (n === 1) await host.shot(J, 'round-1', 'the bars at the top');
+		await host.guess(0, 0);
+		await sleep(900);
+		if (n === 1) await friend.shot(J, 'round-1-clock', 'the 15 pill and the red edges');
+		if (n === 3) {
+			skipped = true;
+			await sleep(9000);
+			await friend.shot(J, 'deadline', 'the friend did not guess: the last seconds');
+			await host.shot(J, 'deadline-host');
+		} else {
+			await friend.guess(0, 0);
+		}
+		if (!(await until(host, 'result', 30000))) {
+			problems.push(`${view.name} duel: round ${n} shows no result band on the host`);
+			await host.shot(J, `no-band-${n}`);
+			break;
+		}
+		if (n === 1) {
+			const shown = Date.now();
+			await sleep(400);
+			await host.shot(J, 'result-1-count', 'about 0.5 s: the scores counting');
+			// the friend (far away) takes round 1's hit: at about 3 s the red edges pulse on his
+			// phone and the piece his bar lost flashes red
+			await sleep(Math.max(0, shown + 2950 - Date.now()));
+			await friend.shot(J, 'result-1-hit-friend', 'about 3 s: the hit lands on his own bar');
+			await sleep(Math.max(0, shown + 4000 - Date.now()));
+			await host.shot(J, 'result-1-hit', 'about 4 s: the hit landed, the bar down');
+		} else await sleep(3500);
+		// on to the next round, or the end
+		let moved = false;
+		for (let i = 0; i < 70 && !moved; i++) {
+			if (await host.has('.now-btn')) await host.tap(await host.find('.now-btn')).catch(() => {});
+			else if (await host.has('.next')) await host.tap(await host.find('.next')).catch(() => {});
+			const sH = await state(host);
+			if (sH === 'end' || (sH === 'round' && (await state(friend)) === 'round')) moved = true;
+			else await sleep(500);
+		}
+		if (!moved) {
+			problems.push(`${view.name} duel: after round ${n} the game neither goes on nor ends`);
+			await host.shot(J, `stuck-${n}`);
+			await friend.shot(J, `stuck-${n}`);
+			break;
+		}
+		if ((await state(host)) === 'end') {
+			ended = true;
+			break;
+		}
+	}
+	if (!ended) {
+		problems.push(`${view.name} duel: not over after 12 rounds`);
+		for (const p of all) await p.page.close();
+		return;
+	}
+	await Promise.all(all.map((p) => p.find('.duel-end', 15000)));
+	await sleep(2500);
+	await host.shot(J, 'end-winner');
+	await friend.shot(J, 'end-other');
+	await friend.tap(await friend.find('.duel-end .row'));
+	await sleep(1200);
+	await friend.shot(J, 'end-row', 'a round row tapped');
+	await host.tap(await host.find('.again:not([disabled])'));
+	await Promise.all(all.map((p) => p.roundReady()));
+	await sleep(1500);
+	await host.shot(J, 'again', 'health back to 6 000');
+	await friend.shot(J, 'again-friend');
+	if (!skipped) problems.push(`${view.name} duel: the deadline round never ran`);
 	for (const p of all) await p.page.close();
 }
 
@@ -2784,6 +2923,7 @@ const JOURNEYS = {
 	missed,
 	shop,
 	photo,
+	duel,
 	s6,
 	learn,
 	mahallas,

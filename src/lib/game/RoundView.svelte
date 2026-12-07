@@ -47,6 +47,9 @@
 		waitingExtra?: Snippet;
 		hudDetail?: Snippet;
 		hud?: Snippet<[Snippet | null]>; // more chips next to the status pill (a room's players), given the clock to carry
+		// a duel's health across the top in place of the status pill, given the clock's seconds
+		// left (null: no clock): back to start and the menu go down a row, beside the compass
+		banner?: Snippet<[number | null]>;
 		onpick: (p: LatLon) => void;
 		onguess: () => void;
 		onhint: () => Promise<boolean>;
@@ -67,6 +70,7 @@
 		guess,
 		guessLabel,
 		hud,
+		banner,
 		hudDetail,
 		waitingExtra,
 		onpick,
@@ -336,31 +340,35 @@
 <!-- top: status on the left, the clock (a room's rides in its players' chip), back to start and
      pause (a room's menu) on the right; all of them small dark capsules, so the street keeps the
      screen -->
-<div class="hud" class:room={!!hudDetail} class:hide={status === 'off'}>
-	<div class="hud-left">
-		<div class="status cap" class:many>
-			<div class="st-round">
-				<span class="st-n d"
-					>{n ?? 0}{#if rounds}<small>/{rounds}</small>{/if}</span
-				>
-				{#if rounds && rounds <= 20}
-					<span class="dots" aria-hidden="true">
-						{#each dots as d, i (i)}<i class={d}></i>{/each}
-					</span>
-				{/if}
-				{#if !rounds || rounds > 20 || many}
-					<span class="st-label round-word">{t('round').toLowerCase()}</span>
-				{/if}
+<div class="hud" class:room={!!hudDetail} class:banner={!!banner} class:hide={status === 'off'}>
+	{#if banner}
+		<div class="hud-banner">{@render banner(clockOn ? left : null)}</div>
+	{:else}
+		<div class="hud-left">
+			<div class="status cap" class:many>
+				<div class="st-round">
+					<span class="st-n d"
+						>{n ?? 0}{#if rounds}<small>/{rounds}</small>{/if}</span
+					>
+					{#if rounds && rounds <= 20}
+						<span class="dots" aria-hidden="true">
+							{#each dots as d, i (i)}<i class={d}></i>{/each}
+						</span>
+					{/if}
+					{#if !rounds || rounds > 20 || many}
+						<span class="st-label round-word">{t('round').toLowerCase()}</span>
+					{/if}
+				</div>
+				<div class="st-score">
+					<span class="st-n d">{fmtNum(total)}</span>
+					<span class="st-label">{t('points')}</span>
+				</div>
 			</div>
-			<div class="st-score">
-				<span class="st-n d">{fmtNum(total)}</span>
-				<span class="st-label">{t('points')}</span>
-			</div>
+			{@render hud?.(clockOn ? chipClock : null)}
 		</div>
-		{@render hud?.(clockOn ? chipClock : null)}
-	</div>
+	{/if}
 
-	{#if clockOn && left !== null && !hud}
+	{#if clockOn && left !== null && !hud && !banner}
 		<div class="clock-spot">
 			<div
 				class="clock cap"
@@ -825,6 +833,23 @@
 		justify-self: start;
 		margin: 0;
 		transform: none;
+	}
+	/* a duel: its health across the top, then the compass and the map's places at the left and
+	   back to start and the menu at the right, then the hint */
+	.hud-banner {
+		grid-column: 1 / -1;
+		grid-row: 1;
+		min-width: 0;
+		pointer-events: none;
+	}
+	.hud.banner > .hud-detail {
+		grid-column: 1;
+		grid-row: 2;
+		min-width: 0;
+	}
+	.hud.banner > .hud-right {
+		grid-column: 2;
+		grid-row: 2;
 	}
 
 	/* the status: the round with its dots | the score */

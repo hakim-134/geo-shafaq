@@ -15,11 +15,14 @@
 		// the end of a game: its own page on the turquoise ground, not a milk panel (its lists are
 		// milk panels on it); on phones one page scrolls, the map on top
 		scroll?: boolean;
+		// a strip over the map (a duel's health): the map begins under it, so no pin hides there
+		band?: Snippet;
 	}
-	let { map, actions, children, legend = true, scroll = false }: Props = $props();
+	let { map, actions, children, legend = true, scroll = false, band }: Props = $props();
 </script>
 
-<div class="result" class:on-panel={!scroll} class:scroll>
+<div class="result" class:on-panel={!scroll} class:scroll class:banded={!!band}>
+	{#if band}<div class="band">{@render band()}</div>{/if}
 	<div class="map-side">
 		{@render map()}
 		{#if legend}
@@ -132,6 +135,27 @@
 		flex: 1;
 		min-width: 0;
 		padding: 0 14px;
+	}
+	/* a band over the map: on a laptop it heads the map's column beside the panel */
+	.band {
+		position: relative;
+		z-index: 2;
+		min-width: 0;
+	}
+	.banded {
+		grid-template-rows: auto minmax(0, 1fr);
+	}
+	.banded .band {
+		grid-column: 2;
+		grid-row: 1;
+	}
+	.banded .map-side {
+		grid-column: 2;
+		grid-row: 2;
+	}
+	.banded .side {
+		grid-column: 1;
+		grid-row: 1 / -1;
 	}
 	@keyframes slide-in {
 		from {
@@ -260,6 +284,14 @@
 			z-index: 2;
 			padding-top: 18px;
 			background: linear-gradient(180deg, transparent, var(--ground-bot) 18px);
+		}
+		/* with a band the panel gives way first: its story scrolls, the map keeps its third */
+		.banded .band {
+			flex: none;
+		}
+		.banded:not(.scroll) .side {
+			flex: 0 1 auto;
+			min-height: 0;
 		}
 		@keyframes rise-up {
 			from {

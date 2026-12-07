@@ -471,7 +471,18 @@ const uz = {
 	compassOn: 'Bor',
 	yourName: 'Ismingiz: {name}',
 	fiveKYou: 'Siz!',
-	fiveKAnd: '{a} va {b}'
+	fiveKAnd: '{a} va {b}',
+	// a duel (P1111 5.1): one against one until someone's health ("jon") runs out
+	duel: 'Duel',
+	duelLine: 'Yakkama-yakka, joni tugaguncha',
+	duelFriendSeat: 'Do‘stingiz?',
+	err_duel_two: 'Duel ikki kishilik: xonada siz va bitta do‘stingiz bo‘lsin.',
+	duelThinking: '{name} hali o‘ylayapti',
+	duelTie: 'Teng!',
+	duelVictory: 'G‘ALABA!',
+	duelThisTime: 'Bu safar {name}',
+	duelDraw: 'Durang',
+	duelAgain: 'Yana duel'
 };
 
 export type Key = keyof typeof uz;
@@ -934,7 +945,17 @@ const en: Dict = {
 	compassOn: 'On',
 	yourName: 'Your name: {name}',
 	fiveKYou: 'You!',
-	fiveKAnd: '{a} and {b}'
+	fiveKAnd: '{a} and {b}',
+	duel: 'Duel',
+	duelLine: 'One on one, until health runs out',
+	duelFriendSeat: 'Your friend?',
+	err_duel_two: 'A duel is for two: just you and one friend in the room.',
+	duelThinking: '{name} is still thinking',
+	duelTie: 'Even!',
+	duelVictory: 'VICTORY!',
+	duelThisTime: 'This time it’s {name}',
+	duelDraw: 'Draw',
+	duelAgain: 'Duel again'
 };
 
 const ru: Dict = {
@@ -1395,7 +1416,17 @@ const ru: Dict = {
 	compassOn: 'Есть',
 	yourName: 'Ваше имя: {name}',
 	fiveKYou: 'Вы!',
-	fiveKAnd: '{a} и {b}'
+	fiveKAnd: '{a} и {b}',
+	duel: 'Дуэль',
+	duelLine: 'Один на один, пока не кончится жизнь',
+	duelFriendSeat: 'Ваш друг?',
+	err_duel_two: 'Дуэль — для двоих: в комнате только вы и один друг.',
+	duelThinking: '{name} ещё думает',
+	duelTie: 'Поровну!',
+	duelVictory: 'ПОБЕДА!',
+	duelThisTime: 'В этот раз {name}',
+	duelDraw: 'Ничья',
+	duelAgain: 'Ещё дуэль'
 };
 
 export const strings: Record<Lang, Dict> = { uz, ru, en };

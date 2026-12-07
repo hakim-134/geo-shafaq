@@ -1,14 +1,17 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	// short: the body is short (a duel's end): on a phone the map follows it at once, 300 px
+	// tall, instead of waiting under the keys
 	let {
 		body,
 		side,
 		actions,
-		race = false
-	}: { body: Snippet; side: Snippet; actions: Snippet; race?: boolean } = $props();
+		race = false,
+		short = false
+	}: { body: Snippet; side: Snippet; actions: Snippet; race?: boolean; short?: boolean } = $props();
 </script>
 
-<div class="end" class:race>
+<div class="end" class:race class:short>
 	<div class="end-body">{@render body()}</div>
 	<div class={race ? 'end-review' : 'end-map'}>{@render side()}</div>
 	{@render actions()}
@@ -124,6 +127,13 @@
 			height: 52vh;
 			height: 52dvh;
 			margin: 18px 16px 4px;
+		}
+		.end.short .end-body {
+			min-height: 0;
+		}
+		.end.short .end-map {
+			height: 300px;
+			margin-top: 6px;
 		}
 	}
 </style>

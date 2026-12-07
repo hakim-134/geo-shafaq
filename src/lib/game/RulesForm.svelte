@@ -17,8 +17,13 @@
 		type Preset
 	} from '#lib/rules.js';
 
-	// canMove: the map's panoramas let the player walk
-	let { choice = $bindable(), canMove }: { choice: Choice; canMove: boolean } = $props();
+	// canMove: the map's panoramas let the player walk; duel: a room's duel, which has no count
+	// of rounds (it ends when a health does), so the rounds' row is not offered
+	let {
+		choice = $bindable(),
+		canMove,
+		duel = false
+	}: { choice: Choice; canMove: boolean; duel?: boolean } = $props();
 
 	const presets: Preset[] = ['easy', 'normal', 'hard'];
 	let more = $state(false);
@@ -46,7 +51,7 @@
 		</div>
 	</div>
 
-	<div>
+	<div hidden={duel}>
 		<div class="field-label">{t('rounds')}</div>
 		<div class="tiles four">
 			{#each ROUND_TILES as n (n)}
