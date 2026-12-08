@@ -184,14 +184,12 @@
 		gap: 14px;
 		width: 100%;
 	}
-	/* who sent it: their face on a milk coin with a lip */
+	/* who sent it: their face on a milk coin */
 	.who :global(.face) {
 		width: 64px;
 		height: 64px;
 		font-size: 36px;
-		box-shadow:
-			0 3px 0 var(--panel-lip),
-			0 8px 18px var(--shade);
+		box-shadow: 0 8px 18px var(--shade);
 	}
 	h1 {
 		flex: 1;

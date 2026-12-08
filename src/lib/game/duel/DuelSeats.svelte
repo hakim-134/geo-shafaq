@@ -117,24 +117,20 @@
 	.seat.off {
 		opacity: 0.5;
 	}
-	/* a face: a big milk disc with a lip, as the lobby's faces */
+	/* a face: a big milk disc, as the lobby's faces (no lip: a press shrinks it) */
 	.seat :global(.avatar) {
 		width: 62px;
 		height: 62px;
 		font-size: 34px;
 		background: var(--tile-a);
-		box-shadow:
-			0 4px 0 color-mix(in srgb, var(--tile-b) 70%, var(--stack)),
-			0 10px 18px var(--shade);
+		box-shadow: 0 10px 18px var(--shade);
 		transition:
 			transform 0.1s var(--out),
 			box-shadow 0.1s var(--out);
 	}
 	.seat:active :global(.avatar) {
-		transform: translateY(3px);
-		box-shadow:
-			0 1px 0 color-mix(in srgb, var(--tile-b) 70%, var(--stack)),
-			0 4px 8px var(--shade);
+		transform: scale(0.94);
+		box-shadow: 0 4px 8px var(--shade);
 	}
 	.crown {
 		position: absolute;

@@ -176,9 +176,7 @@
 	a :global(.coin) {
 		font-size: 17px;
 		background: linear-gradient(180deg, var(--gold-hi), var(--gold));
-		box-shadow:
-			inset 0 2px 0 var(--gold-hi),
-			0 2px 0 var(--gold-lo);
+		box-shadow: inset 0 2px 0 var(--gold-hi);
 	}
 	@media (min-width: 961px) {
 		nav {

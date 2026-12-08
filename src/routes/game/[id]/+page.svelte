@@ -826,7 +826,6 @@
 		height: 48px;
 		font-size: 27px;
 		text-decoration: none;
-		box-shadow: 0 3px 0 var(--panel-lip);
 		transition: transform 0.1s;
 	}
 	.whose :global(.avatar):active {

@@ -290,6 +290,19 @@
 	const marks = $derived(
 		[asked, selected, ...misses, correct, right, ...Object.keys(lines)].filter(Boolean)
 	);
+	// the place under a mouse (or a pen), its border drawn so it reads as tappable before the tap
+	// (review 1208); a finger has no hover, and a press or a drag hides it
+	let hovered = $state('');
+	const hoveredTile = $derived(
+		hovered && !marks.includes(hovered) ? tiles.find((s) => s.slug === hovered) : undefined
+	);
+	function hover(e: PointerEvent) {
+		const at =
+			interactive && e.pointerType !== 'touch' && !pointers.size
+				? (e.target as Element | null)?.closest?.('[data-slug]')?.getAttribute('data-slug')
+				: '';
+		if ((at ?? '') !== hovered) hovered = at ?? '';
+	}
 
 	// Measure once per map, font and size. Keep the rings for fitting names in a cropped view.
 	const compactWorld = $derived(area.slug === WORLD && fitWidth <= 430);
@@ -554,6 +567,7 @@
 	}
 	function pointerDown(e: PointerEvent) {
 		if (e.button !== 0) return;
+		hovered = '';
 		const p = local(e);
 		if (!pointers.size) {
 			down = p;
@@ -565,7 +579,7 @@
 	}
 	function pointerMove(e: PointerEvent) {
 		const old = pointers.get(e.pointerId);
-		if (!old) return;
+		if (!old) return hover(e);
 		const p = local(e);
 		const other = [...pointers].find(([id]) => id !== e.pointerId)?.[1];
 		if (other) {
@@ -678,6 +692,7 @@
 			onpointerup={pointerUp}
 			onpointercancel={release}
 			onlostpointercapture={release}
+			onpointerleave={() => (hovered = '')}
 			onwheel={wheel}
 		>
 			<defs
@@ -802,6 +817,11 @@
 								class:wrong={misses.includes(s.slug)}
 								class:correct={s.slug === correct || s.slug === right}
 							/>{/each}
+						{#if hoveredTile}<path
+								class="top hover-halo"
+								aria-hidden="true"
+								d={hoveredTile.d}
+							/><path class="top hover" aria-hidden="true" d={hoveredTile.d} />{/if}
 						{#if shine}<g class="shine" clip-path="url(#{uid}-land)" aria-hidden="true"
 								><rect
 									width={area.drawing.width}
@@ -854,6 +874,7 @@
 					r="5"
 					data-slug={tile.slug}
 					style:--fill={fill(tile.slug)}
+					class:hover={tile.slug === hovered}
 					class:asked={tile.slug === asked}
 					class:selected={tile.slug === selected}
 					class:wrong={misses.includes(tile.slug)}
@@ -1012,6 +1033,23 @@
 	.outlined {
 		stroke: var(--outline);
 		stroke-width: 3;
+	}
+	/* a hovered place: its border only, the fill as it is; by night a milk line under it, so
+	   the side on the dark ground stays drawn too */
+	path.hover,
+	.hover-halo {
+		fill: none;
+	}
+	.hover {
+		stroke: var(--ring-deep);
+		stroke-width: 2.5;
+	}
+	.hover-halo {
+		stroke: none;
+	}
+	:global(:root[data-theme='dark']) .hover-halo {
+		stroke: var(--tile-a);
+		stroke-width: 5;
 	}
 	.asked {
 		stroke: var(--ring-deep);

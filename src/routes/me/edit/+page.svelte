@@ -181,8 +181,7 @@
 		background: linear-gradient(180deg, var(--gold-hi), var(--gold));
 		box-shadow:
 			inset 0 3px 0 rgba(255, 255, 255, 0.6),
-			0 6px 0 var(--gold-lo),
-			0 16px 26px rgba(0, 0, 0, 0.28);
+			0 12px 26px rgba(0, 0, 0, 0.28);
 		animation: pop-in 0.3s var(--spring);
 	}
 	.preview b {
@@ -218,7 +217,6 @@
 		background: var(--panel-2);
 		font-size: 28px;
 		line-height: 1;
-		box-shadow: 0 3px 0 var(--panel-lip);
 		transition: transform 0.1s var(--out);
 	}
 	.photo-tile {
@@ -249,14 +247,14 @@
 		bottom: 0;
 		font-size: 14px;
 	}
+	/* faces have no lip (review 1208): a press is a small shrink */
 	.avatars button:active {
-		transform: translateY(2px) scale(0.95);
+		transform: scale(0.92);
 	}
 	.avatars button[aria-checked='true'] {
 		background: linear-gradient(180deg, var(--gold-hi), var(--gold));
 		box-shadow:
 			inset 0 2px 0 rgba(255, 255, 255, 0.6),
-			0 3px 0 var(--gold-lo),
 			0 0 0 3px color-mix(in srgb, var(--gold) 45%, transparent);
 		animation: boing 0.4s var(--out);
 	}

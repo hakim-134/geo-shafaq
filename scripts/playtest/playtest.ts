@@ -352,6 +352,14 @@ async function solo(browser: Browser, view: View, dir: string) {
 	await sleep(1200);
 	await p.page.evaluate(() => scrollTo(0, 0));
 	await p.shot(J, 'my-map', 'the profile: districts with learned streets are gold');
+	if (!view.phone) {
+		const point = await tilePoint(p, 'chilonzor-tumani');
+		await p.page.mouse.move(point.x, point.y, { steps: 4 });
+		await sleep(400);
+		await p.shot(J, 'my-map-hover', 'the mouse over Chilonzor draws its border');
+		const off = await hoverTile(p, 'chilonzor-tumani').catch((e) => String(e));
+		if (off) problems.push(`${view.name} solo: ${off}`);
+	}
 	await tapTile(p, 'chilonzor-tumani');
 	await sleep(1000);
 	await p.shot(J, 'my-map-district', 'a tap on Chilonzor: its streets, and play there');
@@ -359,7 +367,7 @@ async function solo(browser: Browser, view: View, dir: string) {
 }
 
 // Use a tile's interior label point. A bounding-box centre can land outside a concave district.
-async function tapTile(who: Player, slug: string, twice = false) {
+async function tilePoint(who: Player, slug: string) {
 	await sleep(400); // let the camera finish gliding before measuring a physical tap
 	const handle = await who.page.waitForFunction(
 		(id: string) => {
@@ -390,8 +398,30 @@ async function tapTile(who: Player, slug: string, twice = false) {
 	const point = await handle.jsonValue();
 	await handle.dispose();
 	if (!point) throw new Error('No visible tile for ' + slug);
+	return point;
+}
+
+async function tapTile(who: Player, slug: string, twice = false) {
+	const point = await tilePoint(who, slug);
 	await who.tapAt(point.x, point.y);
 	if (twice) await who.tapAt(point.x, point.y);
+}
+
+// A mouse over a place draws its border, the line only (review 1208); a laptop only: a finger
+// has no hover. Returns a problem, or ''.
+async function hoverTile(who: Player, slug: string) {
+	const point = await tilePoint(who, slug);
+	await who.page.mouse.move(point.x - 30, point.y - 30);
+	await who.page.mouse.move(point.x, point.y, { steps: 4 });
+	await sleep(300);
+	const drawn = await who.page.$eval('svg path.hover', (el) => {
+		const css = getComputedStyle(el);
+		return { fill: css.fill, width: parseFloat(css.strokeWidth) };
+	});
+	await who.page.mouse.move(2, 2);
+	if (!drawn) return `hovering ${slug} draws no border`;
+	if (drawn.fill !== 'none') return `hovering ${slug} fills it (${drawn.fill})`;
+	return '';
 }
 
 async function places(browser: Browser, view: View, dir: string) {
@@ -988,6 +1018,26 @@ async function challenge(browser: Browser, view: View, dir: string) {
 		const wantCount = p === friend2 ? /1 \/ \d+/ : /^(?!.*0 \/)/s;
 		if (!wantCount.test(counts)) problems.push(`${view.name} ${p.who}: the home says "${counts}"`);
 		await p.shot(J, 'home', p === friend2 ? 'one street learned' : 'none learned: no 0 / 177');
+		if (p === friend2) {
+			// a learned street says how close it was too, beside its gold tick (review 1208)
+			await p.go('/me/streets');
+			const how = await p.page
+				.waitForFunction(
+					() =>
+						(document.querySelector('.row.learned .how') as HTMLElement | null)?.innerText.trim(),
+					{ timeout: 15000 }
+				)
+				.then((h) => h.jsonValue())
+				.catch(() => '');
+			if (!/\d\s*(m|km)\b|Aniq topildi/.test(String(how)))
+				problems.push(`${view.name} challenge: a learned street reads "${how}", want how close`);
+			await sleep(800);
+			await p.shot(
+				J,
+				'my-streets',
+				`Ko‘chalarim: the learned street reads "${String(how).replace(/\s+/g, ' ')}"`
+			);
+		}
 	}
 	for (const p of [host, friend, friend2]) await p.page.close();
 }
@@ -1636,10 +1686,12 @@ async function photo(browser: Browser, view: View, dir: string) {
 	await pictureShown(host, camera + '[aria-checked=true] img');
 	await host.page.$eval('#profile-edit', (form) => form.scrollIntoView({ block: 'start' }));
 	await pictureShown(host, '.preview img');
+	await sleep(600); // the picked face's boing settles first
 	await host.shot(J, 'edit-photo');
 	await host.tap(await host.findText(/^Saqlash$/i));
 	await pictureShown(host, edit + ' img');
 	await pictureShown(host, 'nav a[href="/me"] img');
+	await sleep(600); // the saved face's boing settles first
 	await host.shot(J, 'profile');
 
 	grantBarg(id, 100);
@@ -1709,11 +1761,13 @@ async function photo(browser: Browser, view: View, dir: string) {
 	if ((await note.evaluate((el) => el.textContent)) !== 'Saqlasangiz, rasm o‘chiriladi.')
 		throw new Error('the photo removal note is missing');
 	await note.scrollIntoView();
+	await sleep(600);
 	await host.shot(J, 'emoji-note');
 	await host.tap(await host.findText(/^Saqlash$/i));
 	const pen = await host.find(edit);
 	if (!(await pen.evaluate((el) => el.textContent?.includes('🐼'))))
 		throw new Error('the saved panda is missing from Profil');
+	await sleep(600);
 	await host.shot(J, 'back-to-emoji');
 	await host.tap(pen);
 	await host.findText(/^Rasm$/i);
@@ -3050,30 +3104,45 @@ async function race(browser: Browser, view: View, dir: string) {
 	const sure = await host.findText(/^(Ha|Chiqish|Xonadan chiqish)/i, 1500).catch(() => null);
 	if (sure) await host.tap(sure);
 
-	// 9. Profil: "Poygalar" with the two races
+	// 9. Profil: the row "Poygalarim · 2 ta poyga" (review 1208: no list on Profil) → /races
 	await host.go('/me');
-	await host.page.waitForSelector('.races .race-row', { timeout: 20000 }).catch(() => {});
-	await sleep(1500);
-	await host.page.$eval('.races', (el) => el.scrollIntoView()).catch(() => {});
-	await host.shot(J, 'profile-races', 'Profil: "Poygalar" with the two races');
-	const rrows = await host.page.$$eval('.races .race-row', (els) =>
-		els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
-	);
-	if (rrows.length !== 2)
-		problems.push(`${view.name} race: Profil lists ${rrows.length} races, want 2`);
-	// everyone answers all right in the rematch: who is first is then down to the time
-	if (rrows.some((x) => !/✓ 5\s*\/\s*5/.test(x) || !/\d-o‘rin/.test(x)))
-		problems.push(
-			`${view.name} race: Profil race rows ${JSON.stringify(rrows)}, want ✓ 5/5 and a place`
+	const raceRow = await host.find('a.row[href="/races"]', 20000).catch(() => null);
+	if (!raceRow) problems.push(`${view.name} race: Profil has no "Poygalarim" row`);
+	else {
+		await raceRow.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+		await sleep(800);
+		const label = await raceRow.evaluate((el) =>
+			(el as HTMLElement).innerText.replace(/\s+/g, ' ').trim()
 		);
-	if (rrows.length) {
-		await host.tap(await host.find('.races .race-row'));
+		if (!/Poygalarim/.test(label) || !/2 ta poyga/.test(label))
+			problems.push(
+				`${view.name} race: Profil's row reads "${label}", want Poygalarim · 2 ta poyga`
+			);
+		await host.shot(J, 'profile-races', 'Profil: the row "Poygalarim" with the count');
+		if (await host.has('.races .race-row'))
+			problems.push(`${view.name} race: Profil still lists the races itself`);
+		await host.tap(raceRow);
+		await host.page.waitForFunction(() => location.pathname === '/races', { timeout: 15000 });
+		await host.find('.race-row', 20000);
+		await sleep(1000);
+		const rrows = await host.page.$$eval('.race-row', (els) =>
+			els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
+		);
+		if (rrows.length !== 2)
+			problems.push(`${view.name} race: Poygalarim lists ${rrows.length} races, want 2`);
+		// everyone answers all right in the rematch: who is first is then down to the time
+		if (rrows.some((x) => !/✓ 5\s*\/\s*5/.test(x) || !/\d-o‘rin/.test(x)))
+			problems.push(
+				`${view.name} race: Poygalarim rows ${JSON.stringify(rrows)}, want ✓ 5/5 and a place`
+			);
+		await host.shot(J, 'races-page', 'Poygalarim: the two races on their own page');
+		await host.tap(await host.find('.race-row'));
 		await host.page.waitForFunction(() => location.pathname.startsWith('/race/'), {
 			timeout: 15000
 		});
 		await host.find('.race-page .board .row', 20000);
 		await sleep(1000);
-		await host.shot(J, 'profile-race-opened', 'a tap on a Profil race row opens its page');
+		await host.shot(J, 'profile-race-opened', 'a tap on a race row opens its page');
 	}
 
 	await host.go(quizHref);

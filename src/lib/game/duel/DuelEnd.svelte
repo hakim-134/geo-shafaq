@@ -219,16 +219,13 @@
 		background: var(--tile-a);
 		box-shadow:
 			0 0 0 5px var(--gold),
-			0 6px 0 5px var(--gold-lo),
 			0 18px 36px var(--shade);
 	}
 	.faces.two :global(.avatar) {
 		width: 92px;
 		height: 92px;
 		font-size: 50px;
-		box-shadow:
-			0 5px 0 color-mix(in srgb, var(--tile-b) 70%, var(--stack)),
-			0 14px 28px var(--shade);
+		box-shadow: 0 14px 28px var(--shade);
 	}
 	.crown {
 		position: absolute;

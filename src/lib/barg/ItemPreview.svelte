@@ -54,16 +54,12 @@
 		width: 40px;
 		height: 40px;
 	}
-	/* the face on a milk disc with a lip, the frame on its edge */
+	/* the face on a milk disc, the frame on its edge */
 	.preview :global(.face) {
 		width: calc(56px * var(--s));
 		height: calc(56px * var(--s));
 		font-size: calc(30px * var(--s));
 		background: var(--panel);
-		box-shadow: 0 3px 0 var(--panel-lip);
-	}
-	.row :global(.face) {
-		box-shadow: none;
 	}
 	img {
 		width: calc(36px * var(--s));

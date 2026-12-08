@@ -1,8 +1,9 @@
 <script lang="ts">
 	// One street the player has been on, as a row of a milk list, built like a row of the end of a
 	// game: the face of the district they met it in, the street's name in the leaning letters with
-	// that district under it, and how it went: a gold tick once learned (gold is what is learned),
-	// else the closest guess in the result's words, a red ↔ and "14.9 km uzoqda". The whole row
+	// that district under it, and how it went: the closest guess in the result's words, "120 m
+	// uzoqda", after a gold tick once learned (gold is what is learned; how close too, review 1208),
+	// else after a red ↔. The whole row
 	// opens the street's panorama on Yandex Maps (the small arrow says so). Its padding is the
 	// list's: in a .panel-list the rows are the list's own; elsewhere (a district's sheet) the page
 	// gives them their room.
@@ -17,13 +18,15 @@
 	// "14.9 km uzoqda" cut round the distance, so the distance stands in the display letters on
 	// top and the words go small under it ("uzoqda", "away"; Russian's "Промах:" loses its colon)
 	const far = $derived.by(() => {
-		if (s.learned || s.bestKm == null) return null;
+		if (s.bestKm == null) return null;
 		const d = fmtDistance(s.bestKm);
 		const text = t('kmAway', { d });
 		const i = text.indexOf(d);
 		const words = i < 0 ? '' : (text.slice(0, i) + text.slice(i + d.length)).replace(/[:\s]+$/, '');
 		return { d, words: words.trim() };
 	});
+	// found on the spot (under 10 m): "Aniq topildi", never a "0 m uzoqda" that looks like a glitch
+	const spot = $derived(s.learned && s.bestKm != null && s.bestKm < 0.01);
 </script>
 
 <svelte:element
@@ -48,9 +51,16 @@
 	</span>
 	<span class="how">
 		{#if s.learned}
-			<span class="tick" title={t('learnedLabel')}>
-				<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+			<span class="far">
+				<span class="tick" class:small={far && !spot} title={t('learnedLabel')}>
+					<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"
+						><path d="m5 12.5 4.5 4.5L19 7.5" /></svg
+					>
+				</span>
+				{#if far && !spot}<b class="d">{far.d}</b>{/if}
 			</span>
+			{#if spot}<small>{t('statPerfect')}</small>
+			{:else if far?.words}<small>{far.words}</small>{/if}
 		{:else if far}
 			<span class="far">
 				<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"
@@ -68,7 +78,9 @@
 		{/if}
 	</span>
 	{#if s.at}
-		<svg viewBox="0 0 24 24" class="icon out" aria-hidden="true"><path d="M8 16 16 8M9.5 8H16v6.5" /></svg>
+		<svg viewBox="0 0 24 24" class="icon out" aria-hidden="true"
+			><path d="M8 16 16 8M9.5 8H16v6.5" /></svg
+		>
 	{/if}
 </svelte:element>
 
@@ -162,6 +174,15 @@
 		width: 16px;
 		height: 16px;
 		stroke-width: 3.2;
+	}
+	/* beside how close it was: the size of the miss's ↔ */
+	.tick.small {
+		width: 21px;
+		height: 21px;
+	}
+	.tick.small .icon {
+		width: 12px;
+		height: 12px;
 	}
 	.out {
 		flex: none;

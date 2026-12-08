@@ -417,7 +417,6 @@
 		height: var(--coin);
 		border-radius: 50%;
 		background: var(--cap-bg);
-		box-shadow: 0 2px 0 var(--cap-lip);
 	}
 	.coin svg {
 		position: absolute;

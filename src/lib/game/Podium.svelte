@@ -226,16 +226,14 @@
 		min-width: 0;
 		text-align: center;
 	}
-	/* a face: a milk disc with a lip, milk like the map's tiles by day and by night */
+	/* a face: a milk disc, milk like the map's tiles by day and by night */
 	:where(.podium-wrap) :global(.avatar) {
 		position: relative;
 		width: 50px;
 		height: 50px;
 		font-size: 27px;
 		background: var(--tile-a);
-		box-shadow:
-			0 3px 0 color-mix(in srgb, var(--tile-b) 70%, var(--stack)),
-			0 8px 16px var(--shade);
+		box-shadow: 0 8px 16px var(--shade);
 		margin-bottom: 5px;
 	}
 	.s1 :global(.avatar) {

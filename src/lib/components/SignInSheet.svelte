@@ -231,7 +231,6 @@
 		height: 52px;
 		font-size: 28px;
 		background: var(--panel);
-		box-shadow: 0 2px 0 var(--panel-lip);
 	}
 	.who b {
 		max-width: 100%;

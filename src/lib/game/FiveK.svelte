@@ -163,9 +163,7 @@
 		font-size: 46px;
 		background: linear-gradient(var(--gold-hi), var(--gold));
 		border: 4px solid var(--gold);
-		box-shadow:
-			0 0 0 2px var(--ring),
-			0 4px 0 var(--gold-lo);
+		box-shadow: 0 0 0 2px var(--ring);
 	}
 	.friend .number {
 		font-size: clamp(26px, 7.3vw, 42px);

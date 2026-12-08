@@ -1,8 +1,8 @@
 <script lang="ts">
 	// The player's own page, kept short: who (the face as a big gold coin, a tap changes it), the
 	// player's own Tashkent (why the game exists: a tap on a district shows its streets), up to
-	// three numbers on a milk strip (never a 0), the last quiz races with friends (none: no section),
-	// and a menu to the rest, each a simple page of its own. A guest is
+	// three numbers on a milk strip (never a 0), and a menu to the rest (the races with friends
+	// among them, as Poygalarim, only once there is one), each a simple page of its own. A guest is
 	// asked, once, at the end, to keep the games with Telegram. On a laptop the map stands large
 	// at the right and the rest beside it, as the home's map does.
 	import { afterNavigate } from '$app/navigation';
@@ -14,7 +14,6 @@
 	import Atlas from '#lib/maps/Atlas.svelte';
 	import { CITY, loadPlaceArea } from '#lib/maps/area.js';
 	import DistrictSheet from '#lib/maps/DistrictSheet.svelte';
-	import RaceRow from '#lib/learn/RaceRow.svelte';
 	import { api, call, type Profile, type Schemas } from '#lib/api/client.js';
 	import { ensureSession, session } from '#lib/session.svelte.js';
 	import { account, openSignIn } from '#lib/account.svelte.js';
@@ -30,8 +29,7 @@
 	let profile = $state<Profile | null>(null);
 	let failed = $state(false);
 	let district = $state<Schemas['PlaceCard'] | null>(null); // tapped on the map
-	let races = $state<Schemas['RacePage'] | null>(null); // the last few; all of them on /races
-	const RACES = 5;
+	let races = $state(0); // how many quiz races with friends: none, no Poygalarim row
 
 	let city = $state.raw<Awaited<ReturnType<typeof loadPlaceArea>>>();
 	let mapFailed = $state(false);
@@ -49,7 +47,7 @@
 		profile = null;
 		city = undefined;
 		district = null;
-		races = null;
+		races = 0;
 		void load();
 	});
 
@@ -64,16 +62,16 @@
 		}
 	}
 
-	// the profile stands without them: a failed list is no section
+	// only the count, for the Poygalarim row; the profile stands without it: a failure is no row
 	async function loadRaces() {
 		const version = session.version;
 		try {
 			const page = await call(
-				api().GET('/v1/me/races', { params: { query: { limit: RACES, page: 1 } } })
+				api().GET('/v1/me/races', { params: { query: { limit: 1, page: 1 } } })
 			);
-			if (session.version === version) races = page;
+			if (session.version === version) races = page.total;
 		} catch {
-			/* no section */
+			/* no row */
 		}
 	}
 
@@ -182,21 +180,6 @@
 					</div>
 				{/if}
 
-				<!-- the last races with friends, to go over with them (P1111 3.6); none: no section -->
-				{#if races?.races.length}
-					<section class="races">
-						<header class="races-head">
-							<h2 class="section-title">{t('raceHistory')}</h2>
-							{#if races.total > races.races.length}
-								<a class="all chip" href="/races">{t('filterAll')}</a>
-							{/if}
-						</header>
-						<div class="panel-list">
-							{#each races.races as r (r.id)}<RaceRow race={r} />{/each}
-						</div>
-					</section>
-				{/if}
-
 				<nav class="panel-list">
 					{#if account.config?.strangers && !me.user.guest}
 						{@const rating = profile.user.rating ?? me.user.rating}
@@ -221,6 +204,19 @@
 								><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg
 							>{/snippet}
 					</MenuRow>
+					<!-- the quiz races with friends, to go over with them (P1111 3.6); none: no row -->
+					{#if races}
+						<MenuRow
+							href="/races"
+							label={t('raceHistory')}
+							fact={t('nRaces', { n: races })}
+							color="var(--picked)"
+						>
+							{#snippet icon()}<svg viewBox="0 0 24 24"
+									><path d="M6 21V4m0 1h11l-2.5 4L17 13H6" /></svg
+								>{/snippet}
+						</MenuRow>
+					{/if}
 					<MenuRow
 						href="/me/records"
 						label={t('myRecords')}
@@ -355,10 +351,11 @@
 		transition: transform 0.15s var(--spring);
 	}
 	.face:hover {
-		transform: translateY(-1px) rotate(-4deg);
+		transform: rotate(-4deg);
 	}
+	/* a face has no lip under it (review 1208): a press is a small shrink */
 	.face:active {
-		transform: translateY(3px);
+		transform: scale(0.94);
 	}
 	.face :global(.coin) {
 		width: 92px;
@@ -368,8 +365,7 @@
 		box-shadow:
 			inset 0 3px 0 rgba(255, 255, 255, 0.6),
 			inset 0 -3px 0 rgba(0, 0, 0, 0.08),
-			0 5px 0 var(--gold-lo),
-			0 14px 24px var(--shade);
+			0 10px 24px var(--shade);
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		.face.justSaved :global(.coin) {
@@ -478,28 +474,6 @@
 		font-size: 30px;
 	}
 
-	.races {
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-	}
-	.races-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding-left: 4px;
-	}
-	/* "Hammasi": a quiet chip at the heading's right, to every race */
-	.all {
-		display: inline-flex;
-		align-items: center;
-		min-height: 36px;
-		padding: 0 14px;
-		border-radius: 999px;
-		font-size: 14px;
-	}
-
 	.save {
 		display: flex;
 		flex-direction: column;
@@ -572,10 +546,6 @@
 		}
 		.details {
 			grid-area: details;
-		}
-		/* the heading clear of the face over it: about 24 px, as the menu's card from the races' */
-		.races {
-			margin-top: 12px;
 		}
 	}
 </style>

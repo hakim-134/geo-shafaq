@@ -106,8 +106,7 @@
 		box-shadow:
 			inset 0 3px 0 rgba(255, 255, 255, 0.6),
 			inset 0 -3px 0 rgba(0, 0, 0, 0.08),
-			0 5px 0 var(--gold-lo),
-			0 14px 24px var(--shade);
+			0 10px 24px var(--shade);
 	}
 	.who-text {
 		flex: 1;

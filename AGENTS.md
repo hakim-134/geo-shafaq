@@ -85,6 +85,8 @@ to keep playing, real numbers only.
   `Room.svelte` only chooses. Street screens never branch on it.
 - **A face** is always `src/lib/components/Face.svelte` (the player's photo, or the emoji;
   decision 0036). Never draw `{x.avatar}` by hand; pass the object with its `photo` along.
+  A face is flat: never a `0 Npx 0` lip shadow under it; a press shrinks it (`scale(.94)`),
+  it never moves down (decision 0041). Keys keep their lip.
 - **Texts**: `src/lib/i18n/strings.ts` (uz, ru, en). No hard-coded player-visible strings.
 - **API types**: `src/lib/api/schema.d.ts` is generated from the contract (`npm run gen`,
   needs network). Don't edit it by hand; if the contract changed and you can't generate it,

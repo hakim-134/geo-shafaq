@@ -132,16 +132,14 @@
 	.gone {
 		opacity: 0.55;
 	}
-	/* the face: a milk disc with a lip, at the bar's outer end */
+	/* the face: a milk disc, at the bar's outer end */
 	.bar :global(.avatar) {
 		z-index: 1;
 		width: 46px;
 		height: 46px;
 		font-size: 25px;
 		background: var(--tile-a);
-		box-shadow:
-			0 3px 0 color-mix(in srgb, var(--tile-b) 70%, var(--stack)),
-			0 6px 12px rgba(0, 0, 0, 0.3);
+		box-shadow: 0 6px 12px rgba(0, 0, 0, 0.3);
 	}
 	.body {
 		position: relative;

@@ -1625,11 +1625,10 @@
 		cursor: pointer;
 		text-decoration: none;
 	}
+	/* faces have no lip (review 1208): a press is a small shrink */
 	.player:active :global(.avatar) {
-		transform: translateY(3px);
-		box-shadow:
-			0 1px 0 color-mix(in srgb, var(--tile-b) 70%, var(--stack)),
-			0 4px 8px var(--shade);
+		transform: scale(0.94);
+		box-shadow: 0 4px 8px var(--shade);
 	}
 	.players li {
 		animation: pop-in 0.45s var(--spring) both;
@@ -1643,9 +1642,7 @@
 		height: 43px;
 		font-size: 24px;
 		background: var(--tile-a);
-		box-shadow:
-			0 4px 0 color-mix(in srgb, var(--tile-b) 70%, var(--stack)),
-			0 10px 18px var(--shade);
+		box-shadow: 0 10px 18px var(--shade);
 		transition:
 			transform 0.1s var(--out),
 			box-shadow 0.1s var(--out);
@@ -1967,7 +1964,6 @@
 		height: 32px;
 		font-size: 18px;
 		background: var(--tile-a);
-		box-shadow: 0 2px 0 color-mix(in srgb, var(--tile-b) 70%, var(--stack));
 		flex: none;
 	}
 	.wait i {
