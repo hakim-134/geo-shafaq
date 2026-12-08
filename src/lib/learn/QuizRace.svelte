@@ -110,6 +110,11 @@
 	// ---------- my answers ----------
 	// a page reloaded after the last answer finds the run done
 	let finished = $state(untrack(() => !!mine?.done));
+	let quizSession = $state<ReturnType<typeof QuizSession>>();
+	export function position() {
+		if (!mine || finished) return 'result' as const;
+		return quizSession?.questionNumber() || mine.answered + 1;
+	}
 	let rights = $state(0);
 	const raceId = untrack(() => link.state!.race!.id);
 	const roomCode = untrack(() => link.state!.code);
@@ -189,6 +194,7 @@
 {#if race}
 	{#if started && !finished && mine && data}
 		<QuizSession
+			bind:this={quizSession}
 			quiz={data.quiz}
 			base={data.base}
 			buses={data.buses}

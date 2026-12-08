@@ -117,6 +117,10 @@
 	let timer: ReturnType<typeof setTimeout>,
 		clock: ReturnType<typeof setInterval>,
 		live = true;
+	// Includes answers from before a reload and stays on the question through its verdict.
+	export function questionNumber() {
+		return count;
+	}
 	const target = $derived((partStep ? item?.part : (item?.place ?? item?.id)) ?? '');
 	const atRoot = $derived(two && area.slug === base.slug);
 	// While a quiz is played every shape is milk, and gold is only what was answered right in

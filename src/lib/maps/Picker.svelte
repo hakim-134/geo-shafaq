@@ -26,6 +26,7 @@
 		maps,
 		onchange,
 		readonly = false,
+		mode,
 		busy = false,
 		defaultPick = false,
 		shared = false,
@@ -37,6 +38,7 @@
 		maps?: MapSummary[];
 		onchange: (map: MapSummary) => void | Promise<void>;
 		readonly?: boolean;
+		mode?: 'solo' | 'duel';
 		busy?: boolean;
 		defaultPick?: boolean;
 		shared?: boolean;
@@ -62,8 +64,14 @@
 	const ready = $derived(
 		[...(maps ?? roomMaps)].sort((a, b) => +(b.slug === COUNTRY) - +(a.slug === COUNTRY))
 	);
-	let area = $state.raw<Awaited<ReturnType<typeof loadPlaceArea>>>();
-	let leaf = $state('');
+	type PlaceArea = Awaited<ReturnType<typeof loadPlaceArea>>;
+	let country = $state.raw<PlaceArea>();
+	let browsedArea = $state.raw<PlaceArea>();
+	let browsedLeaf = $state('');
+	const countryOnly = $derived(mode === 'duel');
+	const canBrowse = $derived(!readonly && !countryOnly);
+	const area = $derived(countryOnly ? country : (browsedArea ?? country));
+	const leaf = $derived(countryOnly ? '' : browsedLeaf);
 	let navigation = 0;
 	const card = $derived(
 		leaf ? area?.detail.children.find((c) => c.slug === leaf) : area?.detail.place
@@ -100,9 +108,9 @@
 	// Retry the initial map when the home or lobby receives its map list after reconnecting.
 	$effect(() => {
 		void current;
-		if (!untrack(() => area))
+		if (!untrack(() => country))
 			loadPlaceArea(COUNTRY).then(
-				(a) => (area ??= a),
+				(a) => (country ??= a),
 				() => {}
 			);
 	});
@@ -129,8 +137,8 @@
 			(selected && !next.detail.children.some((c) => c.slug === selected))
 		)
 			return false;
-		area = next;
-		leaf = selected;
+		browsedArea = next;
+		browsedLeaf = selected;
 		return true;
 	}
 
@@ -140,7 +148,7 @@
 	function keydown(e: KeyboardEvent) {
 		if (
 			e.key !== 'Escape' ||
-			readonly ||
+			!canBrowse ||
 			!area ||
 			area.slug === COUNTRY ||
 			document.querySelector('[aria-modal="true"]')
@@ -150,7 +158,7 @@
 	}
 	function selectLeaf(slug: string) {
 		navigation++;
-		leaf = slug === leaf ? '' : slug;
+		browsedLeaf = slug === leaf ? '' : slug;
 	}
 
 	// A list picture or legacy link may point straight at a district.
@@ -214,7 +222,7 @@
 	}
 
 	function add(pick: NewPick) {
-		if (locked || readonly) return false;
+		if (locked || !canBrowse) return false;
 		const map = ready.find((m) => m.slug === pick.map);
 		const { list, outcome } = addPick(picks, map ? { ...pick, ...pickOfMap(map) } : pick, !ownList);
 		if (outcome === 'full') showToast(t('pickLimit'), 2500);
@@ -223,7 +231,7 @@
 	}
 
 	function remove(map: string) {
-		if (locked || readonly) return;
+		if (locked || !canBrowse) return;
 		const next = removePick(picks, map);
 		if (next !== picks) setList(next);
 	}
@@ -316,17 +324,19 @@
 		<Atlas
 			{area}
 			browse
-			{fills}
-			{outlines}
-			onpick={readonly ? undefined : selectLeaf}
-			onnavigate={readonly ? undefined : navigate}
+			fills={countryOnly ? undefined : fills}
+			outlines={countryOnly ? undefined : outlines}
+			reset={Number(countryOnly)}
+			onpick={canBrowse ? selectLeaf : undefined}
+			onnavigate={canBrowse ? navigate : undefined}
 			selected={leaf}
 			caption={tx(area.names[leaf])}
 		/>
-		{#if !readonly && area.slug !== COUNTRY && card && picks.length}
+		{#if !readonly && browsedArea && browsedArea.slug !== COUNTRY && picks.length}
 			<button
 				class="btn btn-ghost on-panel take"
 				class:taken={!!taken}
+				class:concealed={countryOnly}
 				style:--pc={taken ? pickColor(taken) : undefined}
 				disabled={locked || !onScreen || (!!taken && picks.length === 1)}
 				onclick={() => {
@@ -340,8 +350,22 @@
 	{/if}
 </div>
 
+<!-- Both headers occupy the same grid cell, sized by the taller of the country and the picks. -->
+{#if mode}
+	<header class="picker-place country" class:concealed={!countryOnly}>
+		<span class="pic" aria-hidden="true">
+			{#if countryOnly}<PlaceInParent place={COUNTRY} />{/if}
+		</span>
+		<div class="words">
+			<div class="tw">
+				<h1 class="title d float" use:fitName={t('wholeCountry')}>{t('wholeCountry')}</h1>
+			</div>
+		</div>
+	</header>
+{/if}
+
 {#if picks.length}
-	<header class="picker-place" class:shared>
+	<header class="picker-place" class:shared class:concealed={countryOnly}>
 		{#if picks.length > 1}
 			<ul class="picks">
 				{#each picks as p (p.map)}
@@ -464,6 +488,12 @@
 		height: 86px;
 		margin-top: 6px;
 		min-width: 0;
+	}
+	.concealed {
+		visibility: hidden;
+	}
+	.country {
+		align-self: start;
 	}
 	.pic {
 		width: 84px;

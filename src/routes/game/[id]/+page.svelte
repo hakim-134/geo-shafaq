@@ -2,6 +2,7 @@
 	import Face from '#lib/components/Face.svelte';
 	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { gameAddress } from '#lib/address.js';
 	import { page } from '$app/state';
 	import {
 		api,
@@ -89,6 +90,22 @@
 			return round?.n === i + 1 ? 'now' : '';
 		})
 	);
+
+	const address = $derived(
+		game && game.id === page.params.id
+			? gameAddress(
+					game.id,
+					game.map.slug,
+					phase === 'final' || game.status !== 'playing' ? 'result' : round?.n
+				)
+			: undefined
+	);
+	$effect(() => {
+		const url = page.shallow?.url ?? page.url;
+		if (address && address !== url.pathname + url.search + url.hash) {
+			void goto(address, { shallow: true, replace: true, persistState: true, state: page.state });
+		}
+	});
 
 	// ---------- start ----------
 	let loadedId = '';

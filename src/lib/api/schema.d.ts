@@ -1300,14 +1300,14 @@ export interface paths {
         put?: never;
         /**
          * Look for a stranger to duel (P1111 5.2); the page calls again every 2 s while it waits.
-         * @description Joins the queue of `kind` (and of `place`, for `fun`), or keeps the caller's place in it;
-         *     a caller who has not called for 6 s is out of it. When two players are matched, the
-         *     server opens a duel room with both (`RoomState.stranger`), starts it at once, and both
-         *     calls answer `matched` with its code; the page opens `/room/{code}`. A caller already
-         *     matched gets the same answer again until that room ends.
-         *     `rated` is the whole of Uzbekistan and needs an account (`403 sign_in`); `fun` is the
-         *     place the player picked, never rated. Nothing here is invented: `others` counts the
-         *     real players waiting in the same queue, and nobody is matched with a bot.
+         * @description Joins the queue, or keeps the caller's place in it; a caller who has not called for 6 s is
+         *     out of it. When two players are matched, the server opens a duel room with both
+         *     (`RoomState.stranger`), starts it at once, and both calls answer `matched` with its code;
+         *     the page opens `/duel/{code}`. A caller already matched gets the same answer again until
+         *     that room ends. There is one queue: a rated duel over the whole of Uzbekistan, accounts
+         *     only (`403 sign_in`); a duel just for fun is played with a friend, in a room (review
+         *     2026-12-08). Nothing here is invented: `others` counts the real players waiting in the
+         *     queue, and nobody is matched with a bot.
          *     With the server's `STRANGERS` setting off: `403 strangers_off` (see `AppConfig.strangers`).
          */
         post: operations["findMatch"];
@@ -2212,15 +2212,7 @@ export interface components {
              */
             duel?: boolean;
         };
-        /**
-         * @description rated: the whole of Uzbekistan, accounts only, moves both ratings. fun: one place the player picked, anyone, no rating.
-         * @enum {string}
-         */
-        MatchKind: "rated" | "fun";
         MatchRequest: {
-            kind: components["schemas"]["MatchKind"];
-            /** @description `fun` only (required there): the map's slug, as `CreateRoom.map`. Players meet only someone who picked the same. */
-            place?: string;
             /** @description Test panoramas (the hidden switch, `Rules.providers`): honoured only where the server allows them; players are matched only with others who ask the same. */
             providers?: string[];
         };
@@ -2253,15 +2245,12 @@ export interface components {
             you?: components["schemas"]["RatingRow"];
         };
         /**
-         * @description A room the queue made (`/v1/match`): two strangers, a duel that starts at once. Nobody
-         *     hosts it: no rules, no invite, no kick, no "start again"; rounds go on by themselves. At
-         *     the end each player looks for a new stranger on their own.
+         * @description A room the queue made (`/v1/match`): two strangers, a rated duel over the whole of
+         *     Uzbekistan that starts at once, at `/duel/{code}`. Nobody hosts it: no rules, no invite,
+         *     no kick, no "start again"; rounds go on by themselves. At the end each player looks for a
+         *     new stranger on their own. Present means a stranger room; it carries nothing else.
          */
-        RoomStranger: {
-            kind: components["schemas"]["MatchKind"];
-            /** @description `fun`: the place both picked (the room's map). */
-            place?: string;
-        };
+        RoomStranger: Record<string, never>;
         DuelRating: {
             /** Format: uuid */
             player: string;

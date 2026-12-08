@@ -87,6 +87,10 @@ to keep playing, real numbers only.
   decision 0036). Never draw `{x.avatar}` by hand; pass the object with its `photo` along.
   A face is flat: never a `0 Npx 0` lip shadow under it; a press shrinks it (`scale(.94)`),
   it never moves down (decision 0041). Keys keep their lip.
+- **Addresses** (decision 0042): a game page's address comes from `src/lib/address.ts` (`/game/<id>`,
+  `/room/<code>`, `/duel/<code>`; `?mode=…&place=…` or `&quiz=…&kind=…`; `#lobby`, `#round-<n>`,
+  `#result`), updated with a shallow `goto(…, { shallow: true, replace: true, state: page.state })`;
+  never a round's answer in it. A new page or phase updates it there.
 - **Texts**: `src/lib/i18n/strings.ts` (uz, ru, en). No hard-coded player-visible strings.
 - **API types**: `src/lib/api/schema.d.ts` is generated from the contract (`npm run gen`,
   needs network). Don't edit it by hand; if the contract changed and you can't generate it,

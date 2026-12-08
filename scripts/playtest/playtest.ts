@@ -17,11 +17,11 @@
 // the skins in a game, the frame in a room, a challenge won on the framed player's board),
 // world (Uzbekistan → Asia → Europe and back, Asia's countries, world flags and capitals,
 // Europe's flag keys, then a timed Africa quiz), photo (crop a photo → profile → room and both
-// podiums → a guest's camera and report sheet → back to an emoji), duel (the host turns on "Duel" in
+// podiums → a guest's camera and report sheet → back to an emoji), duel (the host chooses "Duel" in
 // Do‘stlar, a friend comes by the link, rounds until a health is gone: the bars, the 15 s clock, the
 // hit band, one round the friend skips, the end on both phones, a round row, "Yana duel"),
-// strangers (two accounts: "Notanish bilan duel" → "Reyting uchun", they find each other, duel to
-// the end, both ratings move, Profil's row and the table; then one alone: "Shunchaki", nobody).
+// strangers (two accounts choose "Duel" on O‘yin → "O‘ynash", they find each other, duel to
+// the end, both ratings move, Profil's row and the table; then one searches for a rated opponent alone).
 //
 // Chrome runs headless with --disable-gpu (local.md §3) and a throwaway profile deleted at the
 // end, so the demo switch never reaches the owner's own Chrome. Screenshots, steps.json (the
@@ -284,6 +284,16 @@ class Player {
 	}
 }
 
+function checkAddress(p: Player, journey: string, expected: string | RegExp) {
+	const url = new URL(p.page.url());
+	const actual = url.pathname + url.search + url.hash;
+	if (typeof expected === 'string' ? actual !== expected : !expected.test(actual)) {
+		problems.push(
+			`${p.view.name} ${journey}: ${p.who} has address ${actual}, expected ${expected}`
+		);
+	}
+}
+
 async function solo(browser: Browser, view: View, dir: string) {
 	const p = new Player(view, 'solo', dir);
 	await p.open(browser);
@@ -299,6 +309,7 @@ async function solo(browser: Browser, view: View, dir: string) {
 	const play = await p.findText(/^O‘ynash(?:\s|$)/i);
 	await p.tap(play);
 	const wait = await p.roundReady();
+	checkAddress(p, J, /^\/game\/[^/?#]+\?mode=game&place=[^&#]+#round-1$/);
 	await p.shot(J, 'round-1', `the first street, playable ${wait} s after the tap`);
 
 	if (await p.has('.round-btn.hint:not([disabled])')) {
@@ -317,6 +328,7 @@ async function solo(browser: Browser, view: View, dir: string) {
 		await p.tap(await p.find('.next'));
 		if (await p.page.waitForSelector('.final', { timeout: 4000 }).catch(() => null)) {
 			await sleep(3500);
+			checkAddress(p, J, /^\/game\/[^/?#]+\?mode=game&place=[^&#]+#result$/);
 			await p.shot(J, 'end', `after ${n} rounds; last button said "${over.trim()}"`);
 			break;
 		}
@@ -424,6 +436,27 @@ async function hoverTile(who: Player, slug: string) {
 	return '';
 }
 
+/** The green key fills the top of .go. Its first-game breathing animation scales the key itself. */
+async function switchHomeMode(p: Player, label: 'Yakka' | 'Duel') {
+	const button = await p.findText(new RegExp('^' + label + '$'));
+	const positions = () =>
+		p.page.$$eval('.modes, .go', (items) =>
+			items.map((el) => {
+				const { x, y } = el.getBoundingClientRect();
+				return [x, y];
+			})
+		);
+	await p.page.evaluate(() => document.fonts.ready.then(() => true));
+	const before = await positions();
+	await p.tap(button);
+	await p.page.waitForFunction((el) => el.getAttribute('aria-pressed') === 'true', {}, button);
+	const after = await positions();
+	if (before.length !== 2 || JSON.stringify(before) !== JSON.stringify(after))
+		throw new Error(
+			`${p.view.name} ${label}: switch/key moved from ${JSON.stringify(before)} to ${JSON.stringify(after)}`
+		);
+}
+
 async function places(browser: Browser, view: View, dir: string) {
 	const p = new Player(view, 'places', dir);
 	await p.open(browser); // fresh browser context with no saved choice
@@ -453,7 +486,9 @@ async function places(browser: Browser, view: View, dir: string) {
 
 	const listedFaces = () =>
 		p.page.$$eval('.picker-place .title, .picker-place .pk-go .pick-name', (names) =>
-			names.map((name) => (name as HTMLElement).innerText.trim())
+			names
+				.filter((name) => name.checkVisibility({ visibilityProperty: true }))
+				.map((name) => (name as HTMLElement).innerText.trim())
 		);
 	const pick = async (name: string) => {
 		await p.tap(await p.findText(/^\W*tanlash$/i, 5000));
@@ -504,6 +539,10 @@ async function places(browser: Browser, view: View, dir: string) {
 	await sleep(1200);
 	await pick('Samarqand');
 	await p.shot(J, 'map-samarqand', 'Samarqand picked, in its colour');
+	if (await p.has('.modes')) {
+		await switchHomeMode(p, 'Duel');
+		await switchHomeMode(p, 'Yakka');
+	}
 	await up();
 	await sleep(1500); // the list's answer (the mix of the three)
 	const listed = await listedFaces();
@@ -778,7 +817,7 @@ async function duel(browser: Browser, view: View, dir: string) {
 	await host.tap(await host.findText(/(?:^|\s)Do‘stlar$/i));
 	await host.page.waitForFunction(() => location.pathname.startsWith('/room/'), { timeout: 15000 });
 	await host.findText(/^Boshlash$/i);
-	await host.tap(await host.find('.duel-switch'));
+	await host.tap(await host.findText(/^Duel$/i));
 	await host.page.waitForSelector('.duel-seats', { visible: true, timeout: 10000 });
 	await sleep(1200);
 	await host.shot(J, 'lobby-duel', 'two seats, VS, the empty seat is the invite');
@@ -822,6 +861,7 @@ async function duel(browser: Browser, view: View, dir: string) {
 	let skipped = false;
 	for (let n = 1; n <= 12; n++) {
 		await Promise.all(all.map((p) => p.roundReady()));
+		checkAddress(host, J, `${shownLink.pathname}?mode=duel&place=${ROOM_CHOICE.map}#round-${n}`);
 		if (n === 1) await host.shot(J, 'round-1', 'the bars at the top');
 		await host.guess(0, 0);
 		await sleep(900);
@@ -1169,7 +1209,10 @@ async function missed(browser: Browser, view: View, dir: string) {
 	await p.shot(J, 'empty', 'the list, empty');
 	await p.go('/');
 	await sleep(1200);
-	const home = await p.page.$eval('header.picker-place', (a) => (a as HTMLElement).innerText);
+	const home = await p.page.$eval(
+		'header.picker-place:not(.concealed)',
+		(a) => (a as HTMLElement).innerText
+	);
 	if (/Adashgan/.test(home)) problems.push(`${view.name} missed: the home's sign became "${home}"`);
 	await p.page.close();
 }
@@ -1507,18 +1550,16 @@ async function strangers(browser: Browser, view: View, dir: string) {
 			})
 		);
 		await guessFarAway(other);
-		await winner.findText(/^Notanish bilan duel$/i);
+		const playDuel = /^O‘ynash\s+Butun O‘zbekiston$/i;
+		await winner.findText(/^Duel$/i);
 		await winner.shot(J, 'home-key');
-		for (const p of players) {
-			await p.tap(await p.findText(/^Notanish bilan duel$/i));
-			await p.find('[role=dialog] .choices');
-			await sleep(350);
-		}
-		await winner.shot(J, 'sheet');
-		await winner.tap(await winner.findText(/^Reyting uchun/i));
+		for (const p of players) await switchHomeMode(p, 'Duel');
+		await winner.findText(playDuel);
+		await winner.shot(J, 'home-duel');
+		await winner.tap(await winner.findText(playDuel));
 		await winner.find('.search .clock');
 		await winner.shot(J, 'searching');
-		await other.tap(await other.findText(/^Reyting uchun/i));
+		await other.tap(await other.findText(playDuel));
 		await other.page.waitForFunction(
 			() => document.querySelector('.search h1')?.textContent?.includes('Raqib topildi!'),
 			{ polling: 50 }
@@ -1527,6 +1568,10 @@ async function strangers(browser: Browser, view: View, dir: string) {
 
 		for (let round = 1; round <= 30; round++) {
 			await Promise.all(players.map((p) => p.roundReady()));
+			if (round === 1) {
+				for (const p of players)
+					checkAddress(p, J, /^\/duel\/[A-Z2-9]{5}\?mode=duel&place=uzbekistan#round-1$/);
+			}
 			await Promise.all(players.map((p) => p.guess()));
 			await Promise.all(players.map((p) => p.find('.band, .duel-end')));
 			await Promise.all(
@@ -1598,10 +1643,7 @@ async function strangers(browser: Browser, view: View, dir: string) {
 		}
 
 		await winner.go('/');
-		await winner.tap(await winner.findText(/^Notanish bilan duel$/i));
-		await winner.find('[role=dialog] .choices');
-		await sleep(350);
-		await winner.tap(await winner.findText(/^Shunchaki/i));
+		await winner.tap(await winner.findText(playDuel));
 		await winner.findText(/^Kutaman$/i, 22000);
 		if (
 			!(await winner.page.$eval(
@@ -1611,7 +1653,7 @@ async function strangers(browser: Browser, view: View, dir: string) {
 		)
 			fail('the empty queue did not explain who is looking');
 		await winner.findText(/^Do‘st bilan$/i);
-		await winner.findText(/^Yolg‘iz o‘ynash$/i);
+		await winner.findText(/^Yakka o‘ynash$/i);
 		await winner.shot(J, 'nobody');
 		await Promise.all([
 			winner.page.waitForResponse(
@@ -2860,6 +2902,7 @@ async function race(browser: Browser, view: View, dir: string) {
 		await p.page.waitForSelector('[data-question="1"][data-item]', { timeout: 20000 });
 		for (let n = 1; n <= 5; n++) {
 			const pill = await p.find(`[data-question="${n}"][data-item]`, 20000);
+			checkAddress(p, J, `/room/${code}?mode=race&quiz=${quizId}&kind=find#round-${n}`);
 			const item = await pill.evaluate((el) => el.getAttribute('data-item')!);
 			const right = shapeOf(item);
 			if (o.shots) await o.shots(n);

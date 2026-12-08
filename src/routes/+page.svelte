@@ -11,7 +11,10 @@
 	import { api, call, ApiError, type GameListItem, type MapSummary } from '#lib/api/client.js';
 	import { t, tx, type Key } from '#lib/i18n/index.svelte.js';
 	import { ensureSession, session } from '#lib/session.svelte.js';
-	import StrangerSheet from '#lib/game/duel/StrangerSheet.svelte';
+	import FairPlay from '#lib/game/duel/FairPlay.svelte';
+	import { searchUrl } from '#lib/game/duel/match.js';
+	import { unlockAudio } from '#lib/sfx.svelte.js';
+	import { load, save } from '#lib/storage.js';
 	import { account, openSignIn } from '#lib/account.svelte.js';
 	import { fmtNum } from '#lib/format.js';
 	import { loadChoice, saveChoice, rulesFor, testProviders } from '#lib/rules.js';
@@ -23,6 +26,8 @@
 	let own = $state<MapSummary | null>(null); // a place's own map, or a mix of the list
 	let last = $state<GameListItem | null>(null);
 	let choice = $state(loadChoice());
+	let mode = $state<'solo' | 'duel'>(load('play_mode', 'solo') === 'duel' ? 'duel' : 'solo');
+	const duel = $derived(!!account.config?.strangers && mode === 'duel');
 	let busy = $state(false);
 	let offline = $state(false);
 	// the server asked to wait (too many new players from one address, e.g. friends behind one
@@ -39,7 +44,11 @@
 		return place && !picks.some((p) => within(place, p)) ? place : undefined;
 	});
 	const playName = $derived(
-		playPlace ? tx(playPlace.name) : picks.map((p) => shortName(tx(p.name))).join(' · ')
+		duel
+			? t('wholeCountry')
+			: playPlace
+				? tx(playPlace.name)
+				: picks.map((p) => shortName(tx(p.name))).join(' · ')
 	);
 
 	const me = $derived(session.me);
@@ -48,9 +57,10 @@
 	const current = $derived(
 		own?.slug === choice.map ? own : maps.find((m) => m.slug === choice.map)
 	);
-	const canPlay = $derived(!!current && !busy && !banned);
+	const canPlay = $derived((duel ? !!me : !!current) && !busy && !banned);
 	const canMove = $derived(current?.canMove ?? true);
-	const progress = $derived(loaded && !newPlayer ? current?.progress : undefined);
+	const countedMap = $derived(loaded && !newPlayer ? current : undefined);
+	const progress = $derived(countedMap?.progress);
 	$effect(() => saveChoice($state.snapshot(choice)));
 
 	// again whenever the player on this device changes (signed in, merged, signed out)
@@ -142,6 +152,12 @@
 		const place = playPlace;
 		busy = true;
 		try {
+			if (duel) {
+				unlockAudio();
+				if (me?.user.guest) openSignIn('rated');
+				else await goto(searchUrl());
+				return;
+			}
 			if (picker && !(await picker.waitForPicks())) return;
 			const map = place?.map ?? current?.slug;
 			if (!map || banned) return;
@@ -194,6 +210,7 @@
 
 		<Picker
 			bind:this={picker}
+			mode={account.config?.strangers ? mode : undefined}
 			bind:shownPlace
 			bind:selected={picks}
 			{current}
@@ -227,7 +244,7 @@
 
 		<!-- how much is known here: one gold line, only after the first game -->
 		{#if progress && progress.unit === 'street'}
-			<p class="count">
+			<p class="count" class:concealed={duel}>
 				{#if progress.learned}
 					<svg viewBox="0 0 24 24" aria-hidden="true"
 						><path
@@ -241,7 +258,7 @@
 				{/if}
 			</p>
 		{:else if progress && progress.unit !== 'spot'}
-			<p class="count">
+			<p class="count" class:concealed={duel}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"
 					><path
 						d="M12 2.2l2.9 6.2 6.8.8-5 4.7 1.3 6.7L12 17.3 6 20.6l1.3-6.7-5-4.7 6.8-.8z"
@@ -251,14 +268,39 @@
 					{#if 'num' in part}<b class="d">{part.num}</b>{:else}<span>{part.text}</span>{/if}
 				{/each}
 			</p>
-		{:else if loaded && !newPlayer && current}
-			<p class="count quiet">{t('nSpots', { n: current.panoramas })}</p>
+		{:else if countedMap}
+			<p class="count quiet" class:concealed={duel}>{t('nSpots', { n: countedMap.panoramas })}</p>
 		{/if}
 
-		<button class="rules" onclick={() => (settingsOpen = true)} aria-label={t('setup')}>
+		{#if account.config?.strangers}
+			<div class="segmented on-ground modes">
+				{#each ['solo', 'duel'] as const as value (value)}
+					<button
+						aria-pressed={mode === value}
+						disabled={busy}
+						onclick={() => {
+							mode = value;
+							save('play_mode', value);
+						}}>{t(value === 'solo' ? 'playSolo' : 'duel')}</button
+					>
+				{/each}
+			</div>
+		{/if}
+		<button
+			class="rules"
+			class:concealed={duel}
+			onclick={() => (settingsOpen = true)}
+			aria-label={t('setup')}
+		>
 			<RulesFacts {choice} />
 			<svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
 		</button>
+		{#if account.config?.strangers}
+			<p class="rules" class:concealed={!duel}>
+				{#if me?.user.guest}🔒 {t('ratedLocked')}{:else if me}{t('rating')}
+					{fmtNum(me.user.rating?.value ?? 1000)}{/if}
+			</p>
+		{/if}
 
 		<!-- THE key -->
 		<div class="go">
@@ -276,10 +318,9 @@
 					{#if playName}<span class="play-name">{playName}</span>{/if}
 				</span>
 			</button>
-			{#if account.config?.strangers}<StrangerSheet
-					pick={shownPlace ?? picks[0]}
-					disabled={!me || banned}
-				/>{/if}
+			{#if account.config?.strangers}
+				<div class:concealed={!duel}><FairPlay /></div>
+			{/if}
 		</div>
 
 		{#if loaded && !newPlayer && last}
@@ -323,8 +364,8 @@
 	.grid {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: auto minmax(0, 1fr) repeat(7, auto);
-		grid-template-areas: 'greet' 'hero' 'place' 'rules' 'go' 'state' 'count' 'last' 'credits';
+		grid-template-rows: auto minmax(0, 1fr) repeat(8, auto);
+		grid-template-areas: 'greet' 'hero' 'place' 'mode' 'rules' 'go' 'state' 'count' 'last' 'credits';
 	}
 	.greet {
 		grid-area: greet;
@@ -423,6 +464,12 @@
 		font-weight: 600;
 	}
 
+	.concealed {
+		visibility: hidden;
+	}
+	.modes {
+		grid-area: mode;
+	}
 	/* how: one quiet line; a tap opens the settings */
 	.rules {
 		grid-area: rules;
@@ -440,7 +487,7 @@
 		font-size: 15px;
 		transition: background 0.15s;
 	}
-	.rules:hover {
+	button.rules:hover {
 		background: var(--chip-bg);
 	}
 	/* three facts with dots between them, as one line: "Oson · 5 raund · vaqtsiz" */
@@ -477,6 +524,7 @@
 		grid-area: go;
 	}
 	.play {
+		display: flex;
 		width: 100%;
 	}
 	.play-text {
@@ -586,8 +634,11 @@
 	}
 
 	@media (max-height: 700px) and (max-width: 960px) {
+		.modes button,
 		.rules {
 			min-height: 34px;
+		}
+		.rules {
 			margin: 0 0 2px;
 		}
 		.last {
@@ -626,13 +677,14 @@
 		.grid {
 			grid-template-columns: min(36vw, 400px) minmax(0, 1fr);
 			column-gap: 28px;
-			grid-template-rows: 1fr auto minmax(0, max-content) repeat(5, auto) 1fr auto;
+			grid-template-rows: 1fr auto minmax(0, max-content) repeat(6, auto) 1fr auto;
 			grid-template-areas:
 				'. hero'
 				'greet hero'
 				'place hero'
 				'state hero'
 				'count hero'
+				'mode hero'
 				'rules hero'
 				'go hero'
 				'last hero'

@@ -2,13 +2,14 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { account, loadConfig, openSignIn } from '#lib/account.svelte.js';
-	import { api, call, ApiError, type RoomPlayer, type Schemas } from '#lib/api/client.js';
+	import { api, call, ApiError, type RoomPlayer } from '#lib/api/client.js';
 	import Face from '#lib/components/Face.svelte';
 	import { fmtClock, fmtNum } from '#lib/format.js';
-	import { t, tx, type Key } from '#lib/i18n/index.svelte.js';
+	import { t, type Key } from '#lib/i18n/index.svelte.js';
 	import PlaceInParent from '#lib/maps/PlaceInParent.svelte';
 	import { COUNTRY } from '#lib/maps/picks.js';
 	import { testProviders } from '#lib/rules.js';
+	import { save } from '#lib/storage.js';
 	import { ensureSession } from '#lib/session.svelte.js';
 	import { sfxJoin } from '#lib/sfx.svelte.js';
 
@@ -23,37 +24,14 @@
 	let attempt = $state(0);
 	const alone = $derived(!error && others === 0 && waited >= 15000 && !keepWaiting);
 
-	// what is being waited for, as the sheet's card said it: "Shunchaki · Toshkent ko‘chalari"
-	const fun = $derived(page.url.searchParams.get('kind') === 'fun');
-	const slug = $derived(fun ? page.url.searchParams.get('place') || COUNTRY : COUNTRY);
-	let chosen = $state<{ name: string; face?: string }>();
 	$effect(() => {
-		const s = slug;
-		chosen = undefined;
-		if (s === COUNTRY) return;
-		let live = true;
-		call(api().GET('/v1/maps/{slug}', { params: { path: { slug: s } } })).then(
-			(m) => {
-				if (live) chosen = { name: tx(m.name), face: m.face };
-			},
-			() => {}
-		);
-		return () => {
-			live = false;
-		};
-	});
-	const what = $derived(
-		(fun ? t('funDuel') : t('ratedDuel')) + ' · ' + (chosen?.name ?? t('wholeCountry'))
-	);
-
-	$effect(() => {
+		if (page.url.searchParams.get('kind') === 'fun') {
+			void goto('/', { replace: true });
+			return;
+		}
 		void attempt;
-		const params = page.url.searchParams;
-		const body: Schemas['MatchRequest'] = {
-			kind: params.get('kind') === 'fun' ? 'fun' : 'rated',
-			providers: testProviders()
-		};
-		if (body.kind === 'fun') body.place = params.get('place') || COUNTRY;
+		const providers = testProviders();
+		const body = providers.length ? { providers } : {};
 		const controller = new AbortController();
 		const { signal } = controller;
 		let timer: ReturnType<typeof setTimeout>;
@@ -90,7 +68,7 @@
 							if (signal.aborted) return;
 							opponent = room.players.find((p) => p.id !== room.you);
 							// a rated duel: whom you meet is their name and their number
-							if (opponent && body.kind === 'rated')
+							if (opponent)
 								void call(
 									api().GET('/v1/users/{userId}', {
 										params: { path: { userId: opponent.id } },
@@ -106,7 +84,7 @@
 						.catch(() => {});
 					// long enough to read who it is
 					timer = setTimeout(
-						() => goto('/room/' + encodeURIComponent(code), { replaceState: true }),
+						() => goto('/duel/' + encodeURIComponent(code), { replaceState: true }),
 						1600
 					);
 					return;
@@ -178,13 +156,11 @@
 		if (e.persisted) attempt++;
 	}}
 />
-<svelte:head><title>{enabled ? t('strangerDuel') + ' — ' : ''}GeoShafaq</title></svelte:head>
+<svelte:head><title>{enabled ? t('duel') + ' — ' : ''}GeoShafaq</title></svelte:head>
 <main class="search">
 	{#if enabled}
-		<div class="land" class:place={!!chosen?.face} aria-hidden="true">
-			{#if chosen?.face}<PlaceInParent place={chosen.face} />{:else}<PlaceInParent
-					parent={COUNTRY}
-				/>{/if}
+		<div class="land" aria-hidden="true">
+			<PlaceInParent parent={COUNTRY} />
 		</div>
 		<section>
 			{#if page.url.searchParams.has('missed') && !found}<p>{t('matchMissed')}</p>{/if}
@@ -199,7 +175,7 @@
 				{found ? t('matchFound') : error ? t(error) : alone ? t('matchAlone') : t('matchSearching')}
 			</h1>
 			{#if !found}
-				<p class="what">{what}</p>
+				<p class="what">{t('wholeCountry')}</p>
 				<b class="clock d">{fmtClock(Math.floor(waited / 1000))}</b>
 				{#if others && !error}<p>{t('matchOthers', { n: others })}</p>{/if}
 				{#if alone}
@@ -207,7 +183,9 @@
 						><span class="lbl">{t('matchWait')}</span></button
 					>
 					<a class="btn btn-chip" href="/friends">{t('matchFriend')}</a>
-					<a class="btn btn-chip" href="/">{t('matchSolo')}</a>
+					<a class="btn btn-chip" href="/" onclick={() => save('play_mode', 'solo')}
+						>{t('matchSolo')}</a
+					>
 				{:else if error}
 					<button class="btn btn-chip" onclick={() => attempt++}>{t('retry')}</button>
 				{/if}
@@ -241,10 +219,6 @@
 		pointer-events: none;
 		opacity: 0.13;
 		z-index: -1;
-	}
-	/* the chosen place's face shows a little more: it is what the player picked */
-	.land.place {
-		opacity: 0.22;
 	}
 	.who {
 		font-size: 18px;

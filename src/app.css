@@ -25,6 +25,7 @@
                  milk of a component's own: the text tokens below switch to ink inside it)
                  .stats (two to four big numbers with small labels)  .empty-state
      forms       .field-label  .field-note  .field (a text input)  .segmented (one of a few)
+                 .segmented.on-ground (on the teal ground)
                  .toggle (on / off: a checkbox)
      small       .avatar (emoji or .avatar-photo) and its frames  .spinner  .toast
    ========================================================================================== */
@@ -777,6 +778,22 @@ a {
 	background: var(--panel);
 	color: var(--ink);
 	box-shadow: 0 2px 0 var(--panel-lip);
+}
+.segmented.on-ground {
+	background: var(--chip-bg);
+	box-shadow: inset 0 0 0 1.5px var(--chip-line);
+}
+.segmented.on-ground button {
+	color: var(--on-ground-2);
+}
+.segmented.on-ground button[aria-pressed='true'] {
+	background: var(--tile-a);
+	color: var(--ink);
+	font-weight: 800;
+}
+/* The milk tile stays light at night, when panel ink turns white. */
+:root[data-theme='dark'] .segmented.on-ground button[aria-pressed='true'] {
+	color: var(--ring-deep);
 }
 /* on or off: <input type="checkbox" class="toggle">, green when on */
 .toggle {

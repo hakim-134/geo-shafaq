@@ -2,6 +2,8 @@
 	import Face from '#lib/components/Face.svelte';
 	import { getContext, onMount, tick, type Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { roomAddress } from '#lib/address.js';
 	import { renderSVG } from 'uqr';
 	import {
 		api,
@@ -47,7 +49,7 @@
 	import RoomEndLayout from '#lib/game/RoomEndLayout.svelte';
 	import { roomQuizLoader, type QuizData } from '#lib/learn/load.js';
 	import DuelSeats from '#lib/game/duel/DuelSeats.svelte';
-	import DuelSwitch from '#lib/game/duel/DuelSwitch.svelte';
+	import RoomMode from '#lib/game/duel/RoomMode.svelte';
 	import DuelHud from '#lib/game/duel/DuelHud.svelte';
 	import DuelBand from '#lib/game/duel/DuelBand.svelte';
 	import { account, loadConfig } from '#lib/account.svelte.js';
@@ -100,6 +102,15 @@
 	const colorOf = (id: string) => playerColor(players.findIndex((p) => p.id === id));
 	const nameOf = (id: string) => players.find((p) => p.id === id);
 	const roomUrl = $derived(`${location.origin}/room/${code}`);
+
+	let raceView = $state<ReturnType<typeof QuizRace>>();
+	const address = $derived(st && roomAddress(st, raceView?.position()));
+	$effect(() => {
+		const url = page.shallow?.url ?? page.url;
+		if (address && address !== url.pathname + url.search + url.hash) {
+			void goto(address, { shallow: true, replace: true, state: page.state });
+		}
+	});
 
 	// ---------- a duel (P1111 5.1) ----------
 	// The room plays one against one: its own screens (src/lib/game/duel/) over the street
@@ -207,7 +218,7 @@
 		if (leaving) return;
 		if (link?.gone === 'left') goto('/');
 		if (link?.gone === 'closed' && st?.stranger && st.phase === 'lobby')
-			goto(searchUrl(st.stranger) + '&missed=1', { replaceState: true });
+			goto(searchUrl() + '?missed=1', { replaceState: true });
 	});
 
 	// ---------- a round ----------
@@ -495,7 +506,7 @@
 		const sides = st.duel.sides.length >= 2 ? st.duel.sides : st.results.at(-1)?.duel?.sides;
 		const pair = sides ? duelPair(sides, st.you) : null;
 		if (!pair) return null;
-		const ratings = st.stranger?.kind === 'rated' ? st.duel.ratings : undefined;
+		const ratings = st.stranger ? st.duel.ratings : undefined;
 		const endBar = (side: DuelSide) => ({
 			...barOf(side),
 			rating: ratings?.find((r) => r.player === side.player)
@@ -594,7 +605,7 @@
 		picked = true;
 	}
 
-	// the host's switch: the room becomes a duel, or goes back to everyone against everyone
+	// The host chooses the mode. The room state confirms the change.
 	async function setDuel(on: boolean) {
 		const room = link;
 		if (!room || !st || !isHost || busy || changingMap || st.phase !== 'lobby') return;
@@ -950,7 +961,7 @@
 				/>
 
 				{#if isHost}
-					<DuelSwitch on={!!st.duel} disabled={busy || changingMap} onchange={setDuel} />
+					<RoomMode duel={!!st.duel} disabled={busy || changingMap} onchange={setDuel} />
 				{/if}
 
 				{#snippet facts()}<RulesFacts
@@ -1039,6 +1050,7 @@
 {:else if st.quiz && st.race && st.phase === 'playing'}
 	{#key st.race.id}
 		<QuizRace
+			bind:this={raceView}
 			link={link!}
 			data={quizData}
 			failed={quizFailed}
@@ -1383,8 +1395,7 @@
 {#snippet endActions(shareKey: Snippet)}
 	<div class="end-actions">
 		{#if st?.stranger}
-			{@const next = searchUrl(st.stranger)}
-			<button class="btn btn-primary again" onclick={() => leaveTo(next)}
+			<button class="btn btn-primary again" onclick={() => leaveTo(searchUrl())}
 				><span class="lbl">{t('newOpponent')}</span></button
 			>
 		{:else if isHost}
@@ -1534,11 +1545,11 @@
 	.lobby > :global(.quiz-streets) {
 		grid-area: rules;
 	}
-	/* a duel: its two seats where the faces are, the host's switch over the rules */
+	/* a duel: its two seats where the faces are, the host's mode choice over the rules */
 	.lobby > :global(.duel-seats) {
 		grid-area: players;
 	}
-	.lobby > :global(.duel-switch) {
+	.lobby > :global(.room-mode) {
 		grid-area: duel;
 	}
 	.players {

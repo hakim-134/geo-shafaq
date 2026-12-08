@@ -17,9 +17,10 @@
 	let lobby = $state<RoomLobby | null>(null);
 	setContext<SetRoomLobby>(roomLobbyContext, (room) => (lobby = room));
 
-	const path = $derived(page.url.pathname);
+	const path = $derived((page.shallow?.url ?? page.url).pathname);
 	const showTabs = $derived(
 		path !== '/duel' &&
+			!path.startsWith('/duel/') &&
 			!path.startsWith('/game/') &&
 			!page.params.quiz &&
 			(!path.startsWith('/room/') || lobby?.code === page.params.code?.toUpperCase())
