@@ -55,7 +55,7 @@ export function duelOutcome(duel: RoomDuel, you: string): 'win' | 'other' | 'dra
 	return duel.winner === you ? 'win' : 'other';
 }
 
-/** One round of the duel as the end lists it (score · hit · score), in the phone's order. */
+/** One round of the duel as the end lists it, in the phone's player order. */
 export interface DuelRow {
 	n: number;
 	scores: [number, number];

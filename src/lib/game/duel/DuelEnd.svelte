@@ -2,8 +2,8 @@
 	// The end of a duel, in place of the podium. The winner's face large: on the winner's phone
 	// "G‘ALABA!" in gold with confetti; on the other phone the same face with "Bu safar Ali",
 	// never a red "you lost". A draw: both faces, "Durang". Under the words the two health bars
-	// as the duel left them (the round's own bars), then the duel round by round: score · hit ·
-	// score, the hit pointing at whom it hit; a tap on a round shows it alone on the map.
+	// as the duel left them (the round's own bars). Each player’s column shows their score and
+	// any hit they took. A tap on a round shows it alone on the map.
 	import type { Snippet } from 'svelte';
 	import type { RoomPlayer, Schemas } from '#lib/api/client.js';
 	import Face from '#lib/components/Face.svelte';
@@ -37,6 +37,20 @@
 		pick = $bindable(null)
 	}: Props = $props();
 
+	let roundsEnd: HTMLElement;
+	let moreBelow = $state(false);
+	$effect(() => {
+		const root = roundsEnd.closest('.end-body');
+		const observer = new IntersectionObserver(
+			([entry]) => {
+				moreBelow = entry.boundingClientRect.bottom > (entry.rootBounds?.bottom ?? Infinity);
+			},
+			{ root, threshold: 1 }
+		);
+		observer.observe(roundsEnd);
+		return () => observer.disconnect();
+	});
+
 	let party = $state(false);
 	$effect(() => {
 		const timers = [
@@ -58,7 +72,7 @@
 	{/if}
 {/snippet}
 
-<div class="duel-end">
+<div class="duel-end" class:moreBelow>
 	<div class="hero">
 		{#if outcome === 'draw'}
 			<div class="faces two">
@@ -110,19 +124,20 @@
 
 	{@render map?.()}
 	<section class="rounds">
-		<h2 class="section-title">{t('rounds')}</h2>
-		<div class="panel-list list">
+		<header>
+			<h2 class="section-title">{t('rounds')}</h2>
 			<div class="head">
 				<span></span>
 				{#each pair as s, i (i)}
-					{#if i === 1}<span></span>{/if}
-					<span class="who" class:you={s.you}
+					<span class="who"
 						>{#snippet face()}<Face player={s.player} fallback="?" class="ring" ring={s.ring}
 								><em class="pc"></em></Face
 							>{/snippet}{@render profile(s.player, face)}<span>{s.player?.name ?? ''}</span></span
 					>
 				{/each}
 			</div>
+		</header>
+		<div class="panel-list">
 			{#each rows as r, i (r.n)}
 				<button
 					class="row"
@@ -132,32 +147,21 @@
 				>
 					<span class="n d">{r.n}</span>
 					{#each [0, 1] as const as k (k)}
-						{#if k === 1}
-							<span class="hit">
-								{#if r.loser === null}
-									<span class="even">=</span>
-								{:else}
-									<span class="chip-hit">
-										{#if r.loser === 0}<svg viewBox="0 0 24 24" aria-hidden="true"
-												><path d="m15 6-6 6 6 6" /></svg
-											>{/if}<b class="d">−{fmtNum(r.hit)}</b>{#if r.loser === 1}<svg
-												viewBox="0 0 24 24"
-												aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg
-											>{/if}
-									</span>
-									{#if showMultiplier(r.multiplier)}<small class="d"
-											>{fmtMultiplier(r.multiplier)}</small
-										>{/if}
-								{/if}
-							</span>
-						{/if}
 						<span class="side" class:won={r.loser !== null && r.loser !== k}>
-							<b class="d">{fmtNum(r.scores[k])}</b>
+							<b class="score d">{fmtNum(r.scores[k])}</b>
+							{#if r.loser === k}
+								<small class="hit d"
+									>−{fmtNum(r.hit)}{#if showMultiplier(r.multiplier)}{' · ' +
+											fmtMultiplier(r.multiplier)}{/if}</small
+								>
+							{/if}
 						</span>
 					{/each}
+					{#if r.loser === null}<span class="even">=</span>{/if}
 				</button>
 			{/each}
 		</div>
+		<i class="rounds-end" bind:this={roundsEnd} aria-hidden="true"></i>
 	</section>
 </div>
 
@@ -290,23 +294,29 @@
 	}
 
 	/* the duel round by round: a milk card of rows, the two players' faces over their columns */
+	.rounds-end {
+		position: absolute;
+		bottom: 0;
+		height: 1px;
+		width: 1px;
+	}
 	.rounds {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
 		animation: fade 0.4s ease 0.6s both;
 	}
-	.list > * {
+	.head,
+	.panel-list > .row {
 		display: grid;
-		grid-template-columns: 26px minmax(0, 1fr) 92px minmax(0, 1fr);
+		grid-template-columns: 26px repeat(2, minmax(0, 1fr));
 		align-items: center;
-		gap: 8px;
+		gap: 0 8px;
 		padding: 8px 12px;
 	}
 	.head {
-		min-height: 0;
-		padding-block: 10px 8px;
-		background: var(--panel-2);
+		padding-bottom: 0;
 	}
 	.who {
 		display: flex;
@@ -316,7 +326,7 @@
 		min-width: 0;
 		font-size: 13px;
 		font-weight: 700;
-		color: var(--ink-2);
+		color: var(--on-ground-2);
 	}
 	.who > span {
 		max-width: 100%;
@@ -324,9 +334,7 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.who.you > span {
-		color: var(--gold-on-panel);
-	}
+	/* both names in one colour: in the table gold means only "won the round" */
 	.who :global(.avatar) {
 		width: 32px;
 		height: 32px;
@@ -335,7 +343,7 @@
 	}
 	.row {
 		min-height: 56px;
-		border: none;
+		align-content: center;
 		background: none;
 		color: var(--ink);
 		text-align: center;
@@ -364,53 +372,28 @@
 		text-align: center;
 	}
 	.side {
+		align-self: start;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		gap: 2px;
 		min-width: 0;
 	}
-	.side b {
+	.score {
 		font-size: 18px;
 		color: var(--ink);
 	}
-	.side.won b {
+	.won .score {
 		color: var(--gold-on-panel);
 	}
 	.hit {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 2px;
-	}
-	.chip-hit {
-		display: inline-flex;
-		align-items: center;
-		padding: 2px 7px;
-		border-radius: 9px;
-		background: linear-gradient(180deg, #f2384a, #b5101f);
-		box-shadow: 0 2px 0 #6e0612;
-		color: #fff;
+		font-size: 14px;
+		color: color-mix(in srgb, var(--red) 65%, var(--ink));
 		white-space: nowrap;
 	}
-	.chip-hit b {
-		font-size: 14px;
-	}
-	.chip-hit svg {
-		width: 13px;
-		height: 13px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 3;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-	.hit small {
-		font-size: 12px;
-		color: var(--gold-on-panel);
-	}
 	.even {
-		font-size: 20px;
+		grid-column: 2 / -1;
+		font-size: 14px;
 		font-weight: 800;
 		color: var(--ink-3);
 	}
@@ -437,6 +420,10 @@
 		}
 	}
 	@media (min-width: 761px) {
+		:global(.end-body):has(> .duel-end:not(.moreBelow)) {
+			-webkit-mask-image: none;
+			mask-image: none;
+		}
 		h1 {
 			font-size: 40px;
 		}

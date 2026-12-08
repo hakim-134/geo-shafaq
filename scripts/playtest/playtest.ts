@@ -939,6 +939,31 @@ async function duel(browser: Browser, view: View, dir: string) {
 	}
 	await checkEndMap(host, 'end-winner');
 	await checkEndMap(friend, 'end-other');
+	for (const p of all) {
+		const rows = await p.page.$$eval('.duel-end .rounds button.row', (buttons) =>
+			buttons.map((row) =>
+				Array.from(row.querySelectorAll('.side'), (cell) => ({
+					score: parseInt(cell.querySelector('.score')?.textContent.replace(/\s/g, '') ?? '', 10),
+					hit: cell.querySelector('.hit')?.textContent
+				}))
+			)
+		);
+		if (!rows.length) problems.push(`${view.name} duel ${p.who}: the round table is empty`);
+		for (const [i, cells] of rows.entries()) {
+			if (cells.length !== 2 || cells.some((cell) => !Number.isFinite(cell.score))) {
+				problems.push(`${view.name} duel ${p.who}: round ${i + 1} is missing a player's score`);
+				continue;
+			}
+			for (const [k, cell] of cells.entries()) {
+				const tookHit = cell.score < cells[1 - k].score;
+				if (Boolean(cell.hit) !== tookHit) {
+					problems.push(
+						`${view.name} duel ${p.who}: round ${i + 1}, column ${k + 1} scored ${cell.score}, expected ${tookHit ? 'a hit' : 'no hit'}, saw ${cell.hit ?? 'none'}`
+					);
+				}
+			}
+		}
+	}
 	await host.shot(J, 'end-winner');
 	await friend.shot(J, 'end-other');
 	const row = await friend.find('.duel-end .row');
