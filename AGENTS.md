@@ -71,7 +71,7 @@ to keep playing, real numbers only.
 ## This repo: geo-shafaq
 
 - **Read first**: `README.md` (how it fits together, commands). For anything a player sees,
-  also `../_geoshafaq_claude/design.md` and, for in-game UI, the skill
+  also `../_geoshafaq_claude/product/design.md` and, for in-game UI, the skill
   `../_geoshafaq_claude/skills/game-ui-frontend/SKILL.md`.
 - **The look is a kit.** Tokens and shared classes are in `src/app.css`; its header lists
   every class (`.btn-primary` is THE one key, `.panel`, `.chip`, …). Use the tokens and the kit;
