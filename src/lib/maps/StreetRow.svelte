@@ -16,18 +16,27 @@
 	let { street: s }: { street: Schemas['MyStreet'] } = $props();
 
 	// "14.9 km uzoqda" cut round the distance, so the distance stands in the display letters on
-	// top and the words go small under it ("uzoqda", "away"; Russian's "Промах:" loses its colon)
+	// top and the words go small under it ("uzoqda", "away"; Russian's "Промах:" loses its colon).
+	// The number big, its unit small, in a box of one width on every row (up to "14.9 km" and "999 km"), so the
+	// ticks and arrows beside it stand in one column and don't jiggle down the list (review 1208)
 	const far = $derived.by(() => {
 		if (s.bestKm == null) return null;
 		const d = fmtDistance(s.bestKm);
 		const text = t('kmAway', { d });
 		const i = text.indexOf(d);
 		const words = i < 0 ? '' : (text.slice(0, i) + text.slice(i + d.length)).replace(/[:\s]+$/, '');
-		return { d, words: words.trim() };
+		const cut = d.lastIndexOf(' ');
+		return { num: d.slice(0, cut), unit: d.slice(cut + 1), words: words.trim() };
 	});
 	// found on the spot (under 10 m): "Aniq topildi", never a "0 m uzoqda" that looks like a glitch
 	const spot = $derived(s.learned && s.bestKm != null && s.bestKm < 0.01);
 </script>
+
+{#snippet distance(f: { num: string; unit: string })}
+	<b class="dist d" class:long={f.num.length > 4}
+		><span class="num">{f.num}</span><span class="unit">{f.unit}</span></b
+	>
+{/snippet}
 
 <svelte:element
 	this={s.at ? 'a' : 'div'}
@@ -57,7 +66,7 @@
 						><path d="m5 12.5 4.5 4.5L19 7.5" /></svg
 					>
 				</span>
-				{#if far && !spot}<b class="d">{far.d}</b>{/if}
+				{#if far && !spot}{@render distance(far)}{/if}
 			</span>
 			{#if spot}<small>{t('statPerfect')}</small>
 			{:else if far?.words}<small>{far.words}</small>{/if}
@@ -66,7 +75,7 @@
 				<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"
 					><path d="M4 12h16M4 12l3.5-3.5M4 12l3.5 3.5M20 12l-3.5-3.5M20 12l-3.5 3.5" /></svg
 				>
-				<b class="d">{far.d}</b>
+				{@render distance(far)}
 			</span>
 			{#if far.words}<small>{far.words}</small>{/if}
 		{:else}
@@ -140,16 +149,31 @@
 		align-items: center;
 		gap: 5px;
 	}
-	.far b {
-		font-size: 16px;
-		line-height: 1.1;
+	/* the distance: one width on every row, the digits big and right-aligned, the unit small */
+	.dist {
+		display: inline-flex;
+		align-items: baseline;
+		justify-content: flex-end;
+		gap: 3px;
+		min-width: 72px; /* "14.9 km", "999 m" and "999 km" fit; in px, so a smaller "4 512 km" keeps it */
+		font-size: 20px;
+		line-height: 1;
 		color: var(--ink);
 	}
-	.far .icon {
-		width: 17px;
-		height: 17px;
+	.dist .unit {
+		font-size: 13px;
+		color: var(--ink-2);
+	}
+	/* "4 512 km" (a guess in another country) goes smaller, so it fits the same box */
+	.dist.long {
+		font-size: 16px;
+	}
+	/* the miss's ↔ in the tick's room, so both stand in one column */
+	.far > .icon {
+		width: 21px;
+		height: 19px;
 		color: var(--red);
-		stroke-width: 2.4;
+		stroke-width: 2.8;
 	}
 	.icon.none {
 		width: 18px;
