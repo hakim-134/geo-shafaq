@@ -1,10 +1,5 @@
-<script lang="ts">
-	// The brand's eight-point star (GameBar's mark) in gold, for the 5 000 moment: its sparks and
-	// its medal. A caller may set --ray, --ray-line and --core.
-	let { class: classes = '' }: { class?: string } = $props();
-</script>
-
-<svg class={['star', classes]} viewBox="0 0 32 32" aria-hidden="true">
+<!-- The dawn’s sparks use the brand’s eight-point star. -->
+<svg class="star" viewBox="0 0 32 32" aria-hidden="true">
 	<path
 		class="ray"
 		d="M16 1l3.9 5.6 6.7-1.2-1.2 6.7L31 16l-5.6 3.9 1.2 6.7-6.7-1.2L16 31l-3.9-5.6-6.7 1.2 1.2-6.7L1 16l5.6-3.9-1.2-6.7 6.7 1.2z"
@@ -23,12 +18,12 @@
 		overflow: visible;
 	}
 	.ray {
-		fill: var(--ray, var(--gold));
+		fill: var(--gold-hi);
 		stroke: var(--ray-line, var(--gold-lo));
 		stroke-width: 1;
 		stroke-linejoin: round;
 	}
 	.core {
-		fill: var(--core, var(--gold-hi));
+		fill: #fff;
 	}
 </style>

@@ -1,26 +1,7 @@
-import type { Snippet } from 'svelte';
 import type { RoomPlayer, Schemas } from '#lib/api/client.js';
 import { t } from '#lib/i18n/index.svelte.js';
 
-/** The three ways the moment can play, for the owner to pick in /lab/5k (FiveK.svelte). */
-export type FiveKVariant = 'shafaq' | 'zarba' | 'medal';
-
-/** The way the game plays it until the owner has picked. */
-export const FIVE_K_WAY: FiveKVariant = 'medal';
-
-/** How long the moment stays: every way of playing it has faded out by then. */
-export const FIVE_K_MS = 3000;
-
-/** What FiveK hands each way of playing it: the parts, drawn alike in all three. */
-export interface FiveKParts {
-	friend: boolean; // someone else's 5 000 in a room: smaller and calmer
-	face: Snippet; // the place's face, or a friend's: the scorers' faces
-	number: Snippet; // "5 000"
-	line: Snippet; // the place's name, or who scored it
-	jolt: (px: number, delay: number, ms?: number) => Animation | undefined; // the map under it gives a shake
-	width?: number; // the stack's size, for fitMoment (bindable)
-	height?: number;
-}
+const FIVE_K_MS = 3000;
 
 type Scorer = Pick<RoomPlayer, 'id' | 'name' | 'avatar' | 'photo' | 'frame'>;
 
