@@ -13,6 +13,15 @@
 	import { shades, bestScore } from '#lib/learn/progress.js';
 	import { quizName } from '#lib/learn/name.js';
 	import { CITY, quizParts, cadastreTopic, loadArea, type Area } from '#lib/maps/area.js';
+	import {
+		isMetroTopic,
+		metroMap,
+		metroTopics,
+		openingStep,
+		stationInfo,
+		type MetroMap
+	} from '#lib/maps/metro.js';
+	import PlaceInParent from '#lib/maps/PlaceInParent.svelte';
 	import { busMap, type BusMap } from '#lib/maps/buses.js';
 
 	let topic = $state(load('learn_topic', 'regions') === 'districts' ? 'districts' : 'regions');
@@ -21,13 +30,14 @@
 	const savedTopic = load('learn_world_topic', 'countries');
 	let worldTopic = $state<WorldTopic>(topics.find((topic) => topic === savedTopic) ?? 'countries');
 	let kind = $state(load('learn_kind', 'find') === 'name' ? 'name' : 'find');
-	// Tashkent city's card: its districts, or its buses drawn over them
-	const cityTopics = ['districts', 'buses'] as const;
-	let cityTopic = $state(load('learn_city_topic', 'districts') === 'buses' ? 'buses' : 'districts');
+	const savedCity = load('learn_city_topic', 'districts');
+	let cityTopic = $state(savedCity === 'buses' || savedCity === 'metro' ? savedCity : 'districts');
+	let metroChoice = $state('');
 	let catalog = $state.raw<Schemas['QuizCard'][]>([]);
 	let area = $state.raw<Area>(),
 		quiz = $state.raw<Schemas['Quiz']>(),
-		buses = $state.raw<BusMap>();
+		buses = $state.raw<BusMap>(),
+		metro = $state.raw<MetroMap>();
 	let size = $state(0),
 		retry = $state(0),
 		failed = $state(false),
@@ -45,11 +55,22 @@
 		...catalog.filter((c) => c.area === at && c.topic === 'mavzes')
 	]);
 	const busCard = $derived(catalog.find((c) => c.area === at && c.topic === 'buses'));
+	const metroCards = $derived(
+		metroTopics.flatMap((topic) => catalog.filter((c) => c.area === at && c.topic === topic))
+	);
+	const cityTopics = $derived([
+		'districts',
+		...(busCard ? ['buses' as const] : []),
+		...(metroCards.length ? ['metro' as const] : [])
+	] as const);
+	const metroCard = $derived(
+		metroCards.find((c) => c.id === metroChoice) ?? openingStep(metroCards)
+	);
 	const card = $derived(
 		catalog.find((c) => c.area === at && c.topic === worldTopic) ??
 			sets.find((c) => c.id === mahallaChoice) ??
 			sets[0] ??
-			(cityTopic === 'buses' ? busCard : undefined) ??
+			(cityTopic === 'metro' ? metroCard : cityTopic === 'buses' ? busCard : undefined) ??
 			catalog.find((c) => c.area === at && c.topic === 'districts') ??
 			catalog.find((c) => c.id === 'uz-' + topic)
 	);
@@ -86,13 +107,15 @@
 		Promise.all([
 			loadArea(c.area, true, cadastreTopic(c.topic)),
 			getQuiz(c.id),
-			c.topic === 'buses' ? busMap(c.area) : undefined
+			c.topic === 'buses' ? busMap(c.area) : undefined,
+			isMetroTopic(c.topic) ? metroMap(c.area) : undefined
 		]).then(
-			([a, q, b]) => {
+			([a, q, b, m]) => {
 				if (live) {
 					area = a;
 					quiz = q;
 					buses = b;
+					metro = m;
 					// a shared link's level, when the link is for this card
 					const linked = untrack(() => page.url.searchParams);
 					const asked = Number(linked.get('size'));
@@ -127,7 +150,12 @@
 			topic = c.id === 'uz-regions' ? 'regions' : 'districts';
 		else if (c.topic === 'countries' || c.topic === 'flags' || c.topic === 'capitals')
 			worldTopic = c.topic;
-		else if (c.topic === 'buses') cityTopic = 'buses';
+		else if (isMetroTopic(c.topic)) {
+			cityTopic = 'metro';
+			metroChoice = c.id;
+			const n = Number(linked.get('size'));
+			if (c.levels.includes(n) && untrack(() => quiz?.card.id) === c.id) size = n;
+		} else if (c.topic === 'buses') cityTopic = 'buses';
 		else if (c.topic === 'districts' && c.area === CITY) cityTopic = 'districts';
 		else if (c.topic === 'mahallas' || c.topic === 'mavzes') mahallaChoice = c.id; // KADASTR
 	});
@@ -137,7 +165,8 @@
 		const next = new URL(page.url.href);
 		for (const key of ['quiz', 'kind', 'size']) next.searchParams.delete(key);
 		next.searchParams.set('quiz', q.card.id);
-		if (q.card.topic !== 'buses') next.searchParams.set('kind', kind);
+		if (q.card.topic !== 'buses' && !isMetroTopic(q.card.topic))
+			next.searchParams.set('kind', kind);
 		next.searchParams.set('size', String(size));
 		if (next.search === page.url.search) return;
 		written = next.search;
@@ -149,7 +178,9 @@
 	const best = $derived(quiz?.card.bests.find((b) => b.size === size));
 	const step = $derived(quiz ? quiz.card.levels.indexOf(size) : -1);
 	const stepKnown = $derived(!!quiz && quiz.items.slice(0, size).every((i) => i.known));
+	const stepIndex = $derived(metroCards.findIndex((c) => c.id === quiz?.card.id));
 	function explore(slug?: string) {
+		if (slug === CITY) metroChoice = '';
 		const url = new URL(page.url.href);
 		if (slug && slug !== COUNTRY) url.searchParams.set('at', slug);
 		else url.searchParams.delete('at');
@@ -158,6 +189,7 @@
 	function tap(slug: string) {
 		clearTimeout(timer);
 		peek = slug;
+		if (!peek || station) return;
 		// KADASTR: allow time to read both names.
 		timer = setTimeout(() => (peek = ''), captionHint ? 4000 : 2000);
 	}
@@ -169,15 +201,24 @@
 			? t('quizCapital', { name: tx(peeked.capital) })
 			: tx(area?.hints?.[peek]) // KADASTR: the tapped shape’s bridge.
 	);
+	const station = $derived(stationInfo(metro, peek));
+	const transfer = $derived(
+		metro?.meetings.find((pair) => pair.includes(peek))?.find((slug) => slug !== peek)
+	);
+	const pairedStation = $derived(transfer ? stationInfo(metro, transfer)?.station : undefined);
 	// KADASTR: a city district still awaiting borders shows its usual name bubble with the notice.
 	const caption = $derived(
-		area?.slug === CITY && peek && !enter.includes(peek)
-			? t('mahallasSoon', { place: tx(area.names[peek]) })
-			: tx(area?.names[peek])
+		station
+			? `${tx(station.station.name)} · ${tx(station.line.name)}${pairedStation ? ` ↔ ${tx(pairedStation.name)}` : ''}`
+			: metro
+				? ''
+				: area?.slug === CITY && peek && !enter.includes(peek)
+					? t('mahallasSoon', { place: tx(area.names[peek]) })
+					: tx(area?.names[peek])
 	);
 	const bus = $derived(quiz?.card.topic === 'buses');
 	const url = (mode: string) =>
-		`/learn/${quiz?.card.id}?mode=${mode}&kind=${bus ? 'name' : kind}&size=${size}`;
+		`/learn/${quiz?.card.id}?mode=${mode}${metro ? '' : '&kind=' + (bus ? 'name' : kind)}&size=${size}`;
 	// "Do‘stlar bilan" (P1111 3.6): the Do‘stlar tab opens the room on this quiz, as it is set here
 	const friends = $derived(
 		`/friends?quiz=${quiz?.card.id}&size=${size}&kind=${bus ? 'name' : kind}`
@@ -201,6 +242,12 @@
 					colors={quiz ? shades(quiz.items, quiz.card.steps === 2) : {}}
 					routes={bus ? buses?.routes : undefined}
 					goldRoutes={bus ? quiz?.items.filter((i) => i.known).map((i) => i.id) : undefined}
+					{metro}
+					metroActive={station?.station.slug}
+					metroReveal={!!station}
+					knownStations={metro
+						? quiz?.items.filter((i) => i.known).map((i) => i.place ?? i.id)
+						: undefined}
 					selected={peek}
 					{caption}
 					{captionHint}
@@ -256,16 +303,45 @@
 						{/if}
 						<h1 class="d">{quizName(quiz.card, area)}</h1>
 					{:else}
-						{#if area.slug === CITY && busCard}<div class="segmented">
+						{#if area.slug === CITY && cityTopics.length > 1}<div class="segmented">
 								{#each cityTopics as v}<button
-										aria-pressed={quiz.card.topic === v}
+										aria-pressed={v === 'metro' ? !!metro : quiz.card.topic === v}
 										onclick={() => {
+											if (v === 'metro' && cityTopic !== v) metroChoice = '';
 											cityTopic = v;
 											save('learn_city_topic', v);
 										}}>{t(v)}</button
 									>{/each}
 							</div>{/if}
-						<h1 class="d">{quizName(quiz.card, area)}</h1>
+						{#if metro}
+							<div class="metro-steps">
+								<div class="step-title">
+									<button
+										class="icon-btn"
+										disabled={stepIndex <= 0}
+										aria-label={t('prevMetroStep')}
+										onclick={() => (metroChoice = metroCards[stepIndex - 1].id)}>‹</button
+									>
+									<h1 class="d">
+										<span class="metro-face"
+											><PlaceInParent parent={area.slug} {metro} on="panel" /></span
+										>{quizName(quiz.card, area)}
+									</h1>
+									<button
+										class="icon-btn"
+										disabled={stepIndex >= metroCards.length - 1}
+										aria-label={t('nextMetroStep')}
+										onclick={() => (metroChoice = metroCards[stepIndex + 1].id)}>›</button
+									>
+								</div>
+								<div class="step-dots" aria-hidden="true">
+									{#each metroCards as c, i (c.id)}<span
+											class:passed={c.known === c.count}
+											class:current={i === stepIndex}
+										></span>{/each}
+								</div>
+							</div>
+						{:else}<h1 class="d">{quizName(quiz.card, area)}</h1>{/if}
 					{/if}
 					<!-- the quiz with friends: a small key beside what you know, so the card keeps its
 					     height and the green keys stay the ones to press -->
@@ -282,14 +358,14 @@
 							value={quiz.card.known}
 							max={quiz.card.count}
 						></progress>
-						<a class="friends" href={friends}>
-							<svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
-								<circle cx="9" cy="8" r="3.5" />
-								<path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5" />
-								<path d="M16 5.5a3 3 0 0 1 0 6M17 14.5c2.4 0 4.1 1.5 4.6 4" />
-							</svg>
-							{t('quizWithFriends')}
-						</a>
+						{#if !metro}<a class="friends" href={friends}>
+								<svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
+									<circle cx="9" cy="8" r="3.5" />
+									<path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5" />
+									<path d="M16 5.5a3 3 0 0 1 0 6M17 14.5c2.4 0 4.1 1.5 4.6 4" />
+								</svg>
+								{t('quizWithFriends')}
+							</a>{/if}
 					</div>
 					<div class="level" role="group" aria-label={t('quizLevel')}>
 						<button
@@ -310,15 +386,21 @@
 					</div>
 					<!-- a bus is asked one way only (the line is drawn, the player picks its number): the
 					     row stays as room, so Tashkent's switch and map keep their place -->
-					<div class="segmented" class:room={bus} inert={bus} aria-hidden={bus || undefined}>
-						{#each ['find', 'name'] as v}<button
-								aria-pressed={kind === v}
-								onclick={() => {
-									kind = v;
-									save('learn_kind', v);
-								}}>{t(v === 'find' ? 'quizFind' : 'quizName')}</button
-							>{/each}
-					</div>
+					{#if !metro}<div
+							class="segmented"
+							class:room={bus}
+							inert={bus}
+							aria-hidden={bus || undefined}
+						>
+							{#each ['find', 'name'] as v}<button
+									aria-pressed={kind === v}
+									onclick={() => {
+										kind = v;
+										save('learn_kind', v);
+									}}>{t(v === 'find' ? 'quizFind' : 'quizName')}</button
+								>{/each}
+						</div>
+					{/if}
 					<div class="actions">
 						<a class="btn btn-primary" href={url('learn')}>{t('quizLearn')}</a>
 						<div>
@@ -333,6 +415,47 @@
 </div>
 
 <style>
+	.step-title {
+		display: grid;
+		grid-template-columns: 44px 1fr 44px;
+		gap: 4px;
+		align-items: center;
+		text-align: center;
+	}
+	.step-title button {
+		width: 44px;
+		height: 44px;
+		font-size: 24px;
+	}
+	.step-title button:disabled {
+		opacity: 0.35;
+	}
+	.step-dots {
+		display: flex;
+		justify-content: center;
+		gap: 7px;
+	}
+	.step-dots span {
+		width: 8px;
+		height: 8px;
+		border: 1px solid var(--ink-2);
+		border-radius: 50%;
+	}
+	.step-dots .current {
+		background: var(--ink);
+		outline: 2px solid var(--ink);
+		outline-offset: 2px;
+	}
+	.step-dots .passed {
+		background: var(--gold);
+	}
+	.metro-face {
+		display: inline-block;
+		width: 40px;
+		height: 36px;
+		vertical-align: middle;
+		margin-inline-end: 8px;
+	}
 	.learn {
 		max-width: 560px;
 		margin: auto;
@@ -408,6 +531,7 @@
 		height: 18px;
 	}
 	progress {
+		grid-column: 1;
 		width: 100%;
 		height: 5px;
 		border: 0;

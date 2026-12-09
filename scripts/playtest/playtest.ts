@@ -45,7 +45,7 @@ const { values: args } = parseArgs({
 		only: {
 			type: 'string',
 			default:
-				'solo,room,duel,strangers,places,challenge,missed,shop,learn,mahallas,mavzes,world,photo'
+				'solo,room,duel,strangers,places,challenge,missed,shop,learn,mahallas,mavzes,world,metro,photo'
 		},
 		chrome: { type: 'string', default: process.env.CHROME ?? '/usr/bin/google-chrome' }
 	}
@@ -3229,6 +3229,171 @@ async function race(browser: Browser, view: View, dir: string) {
 	for (const p of all) await p.page.close();
 }
 
+async function metro(browser: Browser, view: View, dir: string) {
+	const p = new Player(view, 'metro', dir);
+	await p.open(browser);
+	const shot = (name: string) => p.shot('metro', name);
+	const button = async (label: RegExp) => p.tap(await p.findText(label));
+	const card = (step: string, mode = 'learn', size = 5) =>
+		`a[href*="/learn/metro-${step}-toshkent?mode=${mode}"][href$="size=${size}"]`;
+	// A tap on crowded dots zooms first. Measure the physical target again after every glide.
+	async function pickStation(slug: string) {
+		for (let attempt = 0; attempt < 6; attempt++) {
+			await sleep(420);
+			const dot = await p.find(`circle[data-slug="${slug}"]`);
+			const rect = await dot.boundingBox();
+			if (!rect) throw new Error(`Station outside the map: ${slug}`);
+			await p.tapAt(rect.x + rect.width / 2, rect.y + rect.height / 2);
+			if (await p.page.$(`circle[data-active][data-slug="${slug}"]`)) return;
+		}
+		throw new Error(`Could not select ${slug}`);
+	}
+	try {
+		p.begin();
+		await p.go('/learn');
+		await p.find('a[href*="uz-regions?"]');
+		await shot('country');
+		await tapTile(p, 'toshkent-viloyati');
+		await p.find('a[href*="uz-toshkent-viloyati?"]');
+		await shot('region');
+		await tapTile(p, 'toshkent');
+		await p.find('a[href*="uz-toshkent?"]');
+		await shot('city');
+		const response = p.page.waitForResponse(
+			(r) => new URL(r.url()).pathname === '/v1/places/toshkent/metro' && r.ok()
+		);
+		await button(/^Metro$/);
+		const drawing: import('../../src/lib/maps/metro.ts').MetroMap = await (await response).json();
+		await p.find(card('lines'));
+		await sleep(550);
+		const stops = drawing.lines.flatMap((line) => line.stations);
+		const stationSlugs = stops.map((s) => s.slug);
+		const labels = await p.page.$$eval('.names text', (nodes) =>
+			nodes.map((n) => n.getAttribute('data-label'))
+		);
+		if (!labels.length || labels.some((slug) => !slug || !stationSlugs.includes(slug)))
+			throw new Error('Expected station names on the metro card');
+		await shot('metro-card');
+		await pickStation('metro-paxtakor');
+		const paxtakorLine = drawing.lines.find((l) =>
+			l.stations.some((s) => s.slug === 'metro-paxtakor')
+		)!;
+		const at = paxtakorLine.stations.findIndex((s) => s.slug === 'metro-paxtakor');
+		await p.page.waitForFunction(
+			(name: string) => document.querySelector('.caption')?.textContent?.includes(name),
+			{},
+			paxtakorLine.name.uz
+		);
+		for (const s of paxtakorLine.stations.slice(at - 1, at + 2))
+			await p.find(`[data-label="${s.slug}"]`);
+		await p.page.waitForFunction(() =>
+			document.querySelector('.caption')?.textContent?.includes('↔ Alisher Navoiy')
+		);
+		await shot('paxtakor');
+		await p.tap(await p.find('button.zoom'));
+		await p.page.waitForFunction(
+			() => !document.querySelector('.zoom, .caption, circle[data-active]')
+		);
+		const label = await p.find('text[data-label]');
+		const labelSlug = await label.evaluate((el) => el.getAttribute('data-label'));
+		await p.tap(label);
+		await p.find(`circle[data-active][data-slug="${labelSlug}"]`);
+		await p.find('.caption');
+		async function play(step: string, mode: string) {
+			const response = p.page.waitForResponse(
+				(r) => new URL(r.url()).pathname === `/v1/learn/metro-${step}-toshkent` && r.ok()
+			);
+			await p.tap(await p.find(card(step, mode)));
+			const quiz: { items: { id: string; place?: string }[] } = await (await response).json();
+			const practiceMiss = step === 'stations' && mode === 'learn';
+			for (let i = 1; i <= (practiceMiss ? 6 : 5); i++) {
+				const pill = await p.find(`[data-question="${i}"]`);
+				const id = await pill.evaluate((el) => el.getAttribute('data-item'));
+				const item = quiz.items.find((item) => item.id === id)!;
+				const slug = item.place ?? item.id;
+				const line = drawing.lines.find((l) => l.stations.some((s) => s.slug === slug))!;
+				await sleep(450);
+				await shot(`${step}-${mode}-${i}-ask`);
+				const wrongTap = practiceMiss && i === 1;
+				const missed = wrongTap
+					? stops.find(
+							(s) => s.slug === (slug === 'metro-turkiston' ? 'metro-paxtakor' : 'metro-turkiston')
+						)
+					: undefined;
+				if (step === 'stations') {
+					await pickStation(missed?.slug ?? slug);
+					await shot(`${step}-${mode}-${i}-selected`);
+					await button(/^Tasdiqlash$/i);
+				} else await p.tap(await p.find(`[data-choice="${step === 'lines' ? line.slug : slug}"]`));
+				const index = line.stations.findIndex((s) => s.slug === slug);
+				if (missed) {
+					await p.find(`.metro .wrong [data-slug="${missed.slug}"]`);
+					await p.find(`.metro .correct [data-slug="${slug}"]`);
+					await p.page.waitForFunction(
+						(name: string) => document.querySelector('.caption')?.textContent === 'Bu — ' + name,
+						{},
+						missed.name.uz
+					);
+					await sleep(600);
+					const pillBox = await pill.boundingBox();
+					const keysBox = await (await p.find('.controls')).boundingBox();
+					for (const target of [slug, missed.slug]) {
+						const dot = await (await p.find(`circle[data-slug="${target}"]`)).boundingBox();
+						if (
+							!dot ||
+							!pillBox ||
+							!keysBox ||
+							dot.x < 0 ||
+							dot.x + dot.width > view.width ||
+							dot.y < pillBox.y + pillBox.height ||
+							dot.y + dot.height > keysBox.y
+						)
+							throw new Error(`Station outside the correction view: ${target}`);
+					}
+					await shot('stations-wrong-reveal');
+				} else {
+					for (const named of line.stations.slice(Math.max(0, index - 1), index + 2)) {
+						await p.find(`[data-label="${named.slug}"]`);
+					}
+				}
+				await p.page.waitForFunction(
+					(text: string) => document.querySelector('.pill b')?.textContent === text,
+					{},
+					`${line.stations[index].name.uz} · ${line.name.uz}`
+				);
+				await shot(`${step}-${mode}-${i}-answer`);
+				await button(/^Davom etish$/i);
+			}
+			await p.find('[data-result] .mini svg .metro');
+			if (Boolean(await p.page.$('[data-result] .misses')) !== practiceMiss)
+				throw new Error(`${step}: unexpected misses on result`);
+			await p.page.waitForFunction(
+				() => document.querySelectorAll('[data-result] .mini .metro .gold').length === 5
+			);
+			await shot(`${step}-${mode}-result`);
+			await p.tap(await p.find('[data-result] a[href^="/learn?"]'));
+			await p.find(card(step));
+		}
+		await play('lines', 'learn');
+		await play('lines', 'test');
+		for (const size of [10, 20, 50]) {
+			await p.tap(await p.find('.level button:last-child'));
+			await p.find(card('lines', 'learn', size));
+		}
+		for (const to of ['stations', 'names']) {
+			await p.tap(await p.find('.step-title button:last-child'));
+			await p.find(card(to));
+			await shot(`${to}-card`);
+			await play(to, 'learn');
+		}
+		await p.go('/learn?at=toshkent&quiz=metro-names-toshkent&size=10');
+		await p.find(card('names', 'learn', 10));
+		await shot('shared-level');
+	} finally {
+		await p.page.browserContext().close();
+	}
+}
+
 // KADASTR: the mahallas and mavzes journeys draw the cadastre's borders.
 const JOURNEYS = {
 	solo,
@@ -3245,6 +3410,7 @@ const JOURNEYS = {
 	mahallas,
 	mavzes,
 	world,
+	metro,
 	race
 } as const;
 

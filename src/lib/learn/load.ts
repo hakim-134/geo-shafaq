@@ -2,16 +2,18 @@
 import { getQuiz } from './save.js';
 import { cadastreTopic, loadArea } from '#lib/maps/area.js';
 import { busMap } from '#lib/maps/buses.js';
+import { isMetroTopic, metroMap } from '#lib/maps/metro.js';
 
 export async function loadQuiz(slug: string) {
 	const quiz = await getQuiz(slug);
 	const buses = quiz.card.topic === 'buses';
 	// KADASTR: each district quiz uses its topic’s drawing.
-	const [base, lines] = await Promise.all([
+	const [base, lines, metro] = await Promise.all([
 		loadArea(quiz.card.area, false, cadastreTopic(quiz.card.topic)),
-		buses ? busMap(quiz.card.area) : undefined
+		buses ? busMap(quiz.card.area) : undefined,
+		isMetroTopic(quiz.card.topic) ? metroMap(quiz.card.area) : undefined
 	]);
-	return { quiz, base, buses: lines };
+	return { quiz, base, buses: lines, metro };
 }
 
 export type QuizData = Awaited<ReturnType<typeof loadQuiz>>;

@@ -705,6 +705,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/places/{slug}/metro": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tashkent's metro drawn on the city's map (P1209 1.1).
+         * @description The four lines and their 50 stations, drawn in the same frame as
+         *     `/v1/places/toshkent/map` (Web Mercator, the longer side 1000, y down), so the game lays
+         *     them exactly over the city's districts. The tracks and stations come from OpenStreetMap
+         *     (© OpenStreetMap contributors, ODbL), the names are ours as the stations' signs spell
+         *     them, every line checked against Yandex's map (`data/metro/README.md`). Only `toshkent`
+         *     answers; any other place is 404. The same for everyone, cached a day.
+         */
+        get: operations["getMetroMap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/games": {
         parameters: {
             query?: never;
@@ -1443,13 +1468,13 @@ export interface components {
             quizzes: components["schemas"]["QuizCard"][];
         };
         QuizCard: {
-            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mavzes-<district slug>`; the world: `countries-<area>`, `flags-<area>`, `capitals-<area>` (`dunyo` or a continent); Tashkent's buses: `buses-toshkent`. */
+            /** @description `uz-regions`, `uz-districts`, `uz-<part slug>`; KADASTR: `mahallas-<district slug>`, `mavzes-<district slug>`; the world: `countries-<area>`, `flags-<area>`, `capitals-<area>` (`dunyo` or a continent); Tashkent's buses: `buses-toshkent`; Tashkent's metro: `metro-lines-toshkent`, `metro-stations-toshkent`, `metro-names-toshkent`. */
             id: string;
             /**
-             * @description What it asks, for the game to name it (with `area`'s name). `mahallas` (KADASTR, decision 0023): a district's mahallas, drawn by `/v1/places/{area}/mahallas`. `mavzes` (KADASTR, decision 0031): a district's mavzes, drawn by `/v1/places/{area}/mavzes`; a district has one only when it has 3 or more. A mavze is any name people use between tuman and mahalla (decision 0031): a kvartal or mavze, a massiv, a daha, an old part of the city, or in Qibray a shaharcha or village. `buses` (P1111 3.5): Tashkent's routes, drawn by `/v1/places/toshkent/buses`; asked only as name-it: the line is drawn, the player picks its number.
+             * @description What it asks, for the game to name it (with `area`'s name). `mahallas` (KADASTR, decision 0023): a district's mahallas, drawn by `/v1/places/{area}/mahallas`. `mavzes` (KADASTR, decision 0031): a district's mavzes, drawn by `/v1/places/{area}/mavzes`; a district has one only when it has 3 or more. A mavze is any name people use between tuman and mahalla (decision 0031): a kvartal or mavze, a massiv, a daha, an old part of the city, or in Qibray a shaharcha or village. `buses` (P1111 3.5): Tashkent's routes, drawn by `/v1/places/toshkent/buses`; asked only as name-it: the line is drawn, the player picks its number. The metro (P1209 1.2), drawn by `/v1/places/toshkent/metro`, three steps of one card, each asked one way only: `metro-lines` (step 1, "Qaysi liniya?": a station lit, the player picks its line among the four), `metro-stations` (step 2, "Bekatni top": a station named, the player taps its dot), `metro-names` (step 6, "Bu qaysi bekat?": a dot lit, the player picks its name among the nearest stations). Not raced in a room yet (P1209 1.3).
              * @enum {string}
              */
-            topic: "regions" | "districts" | "all-districts" | "mahallas" | "mavzes" | "countries" | "flags" | "capitals" | "buses";
+            topic: "regions" | "districts" | "all-districts" | "mahallas" | "mavzes" | "countries" | "flags" | "capitals" | "buses" | "metro-lines" | "metro-stations" | "metro-names";
             /** @description The place whose map it plays on (`uzbekistan` for regions and all-districts, the part for districts, the district for mahallas, `dunyo` or a continent for the world, `toshkent` for buses); also the quiz's face. */
             area: string;
             /**
@@ -1481,7 +1506,7 @@ export interface components {
             items: components["schemas"]["QuizItem"][];
         };
         QuizItem: {
-            /** @description The place's slug; its shape is in the area's drawing (`/v1/places/{area}/map`), or for two steps in its part's. A mahalla's id (`mahalla-<ref>`, KADASTR) is drawn in `/v1/places/{area}/mahallas`. A bus's id (`bus-131`) is its line in `/v1/places/toshkent/buses`; its `name` is its number in all three languages. */
+            /** @description The place's slug; its shape is in the area's drawing (`/v1/places/{area}/map`), or for two steps in its part's. A mahalla's id (`mahalla-<ref>`, KADASTR) is drawn in `/v1/places/{area}/mahallas`. A bus's id (`bus-131`) is its line in `/v1/places/toshkent/buses`; its `name` is its number in all three languages. A metro station's item is `metro-<name>` in `metro-stations`, `metroline-<name>` in `metro-lines` and `metroname-<name>` in `metro-names`, each with the station's name; the last two have `place` `metro-<name>`, the station's dot in `/v1/places/toshkent/metro`. */
             id: string;
             name: components["schemas"]["Text"];
             /** @description Two steps only. The part of the country it lies in (its shape on the country's drawing), or for `dunyo` its continent; the item is drawn in `/v1/places/{part}/map`. */
@@ -2015,6 +2040,51 @@ export interface components {
         };
         BusStop: {
             /** @description "Chilonzor metrosi", "метро Чиланзар", "Chilonzor metro". */
+            name: components["schemas"]["Text"];
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
+        };
+        /**
+         * @description Tashkent's metro (P1209) in the frame of `/v1/places/toshkent/map`: the same `width`
+         *     and `height`, the same units.
+         */
+        MetroMap: {
+            /** @example toshkent */
+            slug: string;
+            /** Format: double */
+            width: number;
+            /** Format: double */
+            height: number;
+            /** @description The four lines in the game's order: Chilonzor, O‘zbekiston, Yunusobod, the Circle line. */
+            lines: components["schemas"]["MetroLine"][];
+            /** @description Where two lines meet: the two stations a rider changes between, one on each line (Paxtakor and Alisher Navoiy, …; Chinor and Qipchoq, a paid change). The game draws each pair as two joined dots. */
+            meetings: string[][];
+        };
+        MetroLine: {
+            /** @enum {string} */
+            slug: "chilonzor" | "ozbekiston" | "yunusobod" | "halqa";
+            /** @description "Chilonzor yo‘li", "Чиланзарская линия", "Chilonzor line". */
+            name: components["schemas"]["Text"];
+            /**
+             * @description The line's colour on the metro's own scheme, `#rrggbb`; the game may tune it for dark.
+             * @example #e5262b
+             */
+            colour: string;
+            /** @description The track as an SVG path (`M x y L x y …`), from the first station to the last. */
+            d: string;
+            /** @description The track's bounding box. */
+            box: components["schemas"]["Frame"];
+            /** @description In order along the line, from the first end to the other. */
+            stations: components["schemas"]["MetroStation"][];
+        };
+        MetroStation: {
+            /**
+             * @description `metro-<name>`: the station's shape (a dot) and the `place` of the metro quizzes' items.
+             * @example metro-paxtakor
+             */
+            slug: string;
             name: components["schemas"]["Text"];
             /** Format: double */
             x: number;
@@ -3643,6 +3713,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BusMap"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getMetroMap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The drawing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetroMap"];
                 };
             };
             404: components["responses"]["Error"];

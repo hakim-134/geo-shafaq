@@ -9,6 +9,8 @@
 	import { shortName } from '#lib/maps/progress.js';
 	import { t, tx } from '#lib/i18n/index.svelte.js';
 	import { bounds, CITY, REGION, WORLD, isWorldArea, type Area, type quizParts } from './area.js';
+	import MetroLayer from './MetroLayer.svelte';
+	import { stationInfo, stationLabel, type MetroMap } from './metro.js';
 	import { alongLine, placeStops, type BusRoute } from './buses.js';
 
 	// The shared atlas for Play, Friends and Learn. Browsing opens parts in place and selects
@@ -43,6 +45,11 @@
 		zoomKey = true, // the "−" key back to the whole place; a race's small review map has none
 		foot = 54,
 		names = false, // a bus quiz names the districts where they fit: there they are not the answer
+		metro,
+		metroActive = '',
+		metroReveal = false,
+		greyMetro = false,
+		knownStations = [],
 		routes = [], // Tashkent's buses over the city (the tab, a learned set): taps pass through
 		goldRoutes = [], // of them, the ones the player knows
 		reviewRoutes, // a race review: the wrongly picked buses, compared with the asked route
@@ -77,6 +84,11 @@
 		zoomKey?: boolean;
 		foot?: number;
 		names?: boolean;
+		metro?: MetroMap;
+		metroActive?: string;
+		metroReveal?: boolean;
+		greyMetro?: boolean;
+		knownStations?: string[];
 		routes?: BusRoute[];
 		goldRoutes?: string[];
 		reviewRoutes?: BusRoute[];
@@ -117,7 +129,20 @@
 		sy = $derived(box.h / area.drawing.height);
 	// the drawing's units in the camera's (a bus's line and stops are in the city's drawing)
 	const onMap = (p: Point) => ({ x: box.x + p.x * sx, y: box.y + p.y * sy });
-	const named = $derived(browse || names);
+	const named = $derived(browse || names || metroReveal);
+	const stations = $derived(metro?.lines.flatMap((line) => line.stations) ?? []);
+	const activeStation = $derived(stationInfo(metro, metroActive, metroReveal && !browse));
+	const revealedStations = $derived(
+		activeStation && metroReveal ? [activeStation.station, ...activeStation.neighbours] : []
+	);
+	const missedStation = $derived(
+		metroReveal && focusCorrection && wrong ? stations.find((s) => s.slug === wrong) : undefined
+	);
+	const stationBounds = $derived.by(() => {
+		if (!revealedStations.length) return;
+		const framed = missedStation ? [...revealedStations, missedStation] : revealedStations;
+		return union(framed.map((s) => ({ ...onMap(s), w: 0, h: 0 })));
+	});
 	// KADASTR: only the selected quiz's places are tiles.
 	const own = $derived(parts?.tiles ?? area.drawing.shapes);
 	const tiles = $derived(
@@ -147,10 +172,18 @@
 		};
 	}
 	// the asked bus: the city and the whole route, even where it leaves the city
-	const lineBox = (r: BusRoute) => ({ ...onMap(r.box), w: r.box.w * sx, h: r.box.h * sy });
+	const lineBox = (r: Pick<BusRoute, 'box'>) => ({
+		...onMap(r.box),
+		w: r.box.w * sx,
+		h: r.box.h * sy
+	});
 	const routeBox = $derived(route && lineBox(route));
 	const held = $derived(
-		routeBox ? union([box, routeBox, ...(reviewRoutes ?? []).map(lineBox)]) : box
+		metro
+			? union(metro.lines.map(lineBox))
+			: routeBox
+				? union([box, routeBox, ...(reviewRoutes ?? []).map(lineBox)])
+				: box
 	);
 	const home = $derived.by(() => {
 		const top = browse ? 12 : head,
@@ -163,7 +196,8 @@
 				y: upper + h / 2 - (held.y + held.h / 2) * k
 			};
 		};
-		const whole = fit(14, top, fitWidth - 28, height - top - bottom);
+		const margin = metro ? 22 : 14;
+		const whole = fit(margin, top, fitWidth - 2 * margin, height - top - bottom);
 		// The world's squares never cover land (Turkey on Asia's map): the map sits beside the
 		// square or under it, whichever leaves it bigger.
 		if (!(browse && onnavigate && (continent || upFromRoot))) return whole;
@@ -173,7 +207,9 @@
 		return beside.k >= under.k ? beside : under;
 	});
 	const maxZoom = $derived(
-		browse ? Math.min(24, Math.max(4, 48 / (home.k * Math.min(...tiles.map((t) => t.span))))) : 24
+		browse && !metro
+			? Math.min(24, Math.max(4, 48 / (home.k * Math.min(...tiles.map((t) => t.span)))))
+			: 24
 	);
 	function move(to: Camera, animate: boolean) {
 		cancelAnimationFrame(frame);
@@ -203,6 +239,25 @@
 	// after a bus answer the camera glides to the route, room left at its sides for the names of
 	// the stops at its edges; never further out than the whole view (the route fits there already)
 	const focus = $derived.by(() => {
+		if (stationBounds) {
+			const bounds = stationBounds;
+			const top = browse ? Math.max(58, captionHeight + 18) : head,
+				bottom = browse ? 20 : foot;
+			const free = height - top - bottom;
+			const k = Math.max(
+				home.k,
+				Math.min(
+					home.k * 18,
+					(width * 0.55) / Math.max(0.01, bounds.w),
+					(free - 68) / Math.max(0.01, bounds.h)
+				)
+			);
+			return {
+				k,
+				x: width / 2 - (bounds.x + bounds.w / 2) * k,
+				y: top + free / 2 - (bounds.y + bounds.h / 2) * k
+			};
+		}
 		if (!routeBox || !stops) return undefined;
 		const free = height - foot - head,
 			side = Math.min(120, Math.max(64, width * 0.22));
@@ -294,7 +349,9 @@
 	// (review 1208); a finger has no hover, and a press or a drag hides it
 	let hovered = $state('');
 	const hoveredTile = $derived(
-		hovered && !marks.includes(hovered) ? tiles.find((s) => s.slug === hovered) : undefined
+		hovered && (!metro || browse) && !marks.includes(hovered)
+			? tiles.find((s) => s.slug === hovered)
+			: undefined
 	);
 	function hover(e: PointerEvent) {
 		const at =
@@ -310,7 +367,7 @@
 	const wide = $derived(!browse && width > 960);
 	const fontSize = $derived(compactWorld ? 11 : wide ? 14 : 12);
 	const labels = $derived.by((): MapName[] => {
-		if (!named || !fitWidth || !width || !height) return [];
+		if (metro || !named || !fitWidth || !width || !height) return [];
 		void fontVersion;
 		const measure = document.createElement('canvas').getContext('2d');
 		if (!measure) return [];
@@ -422,11 +479,22 @@
 		if (!browse)
 			rects.push({ x: 0, y: 0, w: width, h: head }, { x: 0, y: height - foot, w: width, h: foot });
 		rects.push(...alongLine(line));
+		if (metro && still)
+			for (const station of stations) {
+				const p = onMap(station);
+				const radius = station.slug === metroActive ? 9 : 5;
+				rects.push({
+					x: p.x * still.k + still.x - radius,
+					y: p.y * still.k + still.y - radius,
+					w: 2 * radius,
+					h: 2 * radius
+				});
+			}
 		if (still && reviewRoutes)
 			for (const r of reviewRoutes) rects.push(...alongLine(lineAt(r, still)));
 		if (back) rects.push({ x: inset + 6, y: 6, w: 52, h: 52 });
 		if (still && isZoomed(still)) rects.push({ x: width - inset - 56, y: 12, w: 44, h: 44 });
-		if (area.credit)
+		if (area.credit || (browse && metro))
 			rects.push({
 				x: width - inset - 8 - creditWidth,
 				y: height - 8 - creditHeight,
@@ -436,10 +504,17 @@
 		return rects;
 	});
 
-	const anchor = $derived(tiles.find((s) => s.slug === (wrong || selected || correct || asked)));
+	const anchor = $derived(
+		missedStation
+			? { main: { ...onMap(missedStation), w: 0, h: 0 } }
+			: stationBounds && browse
+				? { main: stationBounds }
+				: tiles.find((s) => s.slug === (wrong || selected || correct || asked))
+	);
 	// Choose the less crowded side at rest. During a gesture the caption just follows its tile.
 	function captionAt(at: Camera, preferBelow: boolean) {
 		if (!anchor || !caption) return null;
+		if (browse && activeStation) return { x: width / 2, y: 8 + captionHeight / 2 };
 		const main = anchor.main,
 			w = captionWidth,
 			h = captionHeight;
@@ -459,15 +534,41 @@
 		const above = top - 8 - h / 2,
 			below = bottom + 8 + h / 2;
 		const fits = (y: number) => y - h / 2 >= upper && y + h / 2 <= lower;
+		if (missedStation && activeStation) {
+			const right = onMap(activeStation.station).y * at.k + at.y;
+			if (right >= top && fits(above)) return { x, y: above };
+			if (right < top && fits(below)) return { x, y: below };
+		}
 		if (fits(below) && (preferBelow || !fits(above))) return { x, y: below };
 		if (fits(above)) return { x, y: above };
 		const preferred = top - upper > lower - bottom ? above : below;
 		return { x, y: Math.max(upper + h / 2, Math.min(lower - h / 2, preferred)) };
 	}
+	// Reserve space for the active group before fitting any other station names.
+	const metroLabels = $derived.by((): MapName[] => {
+		if (!metro || !still || !named) return [];
+		void fontVersion;
+		const ctx = document.createElement('canvas').getContext('2d');
+		if (!ctx) return [];
+		ctx.font = `700 ${fontSize}px ${getComputedStyle(svg).getPropertyValue('--f-text')}`;
+		const ordered = browse
+			? [...revealedStations, ...stations.filter((s) => !revealedStations.includes(s))]
+			: revealedStations;
+		return ordered.map((s, index) => {
+			const name = tx(s.name);
+			return stationLabel(
+				{ ...onMap(s), slug: s.slug, name, w: ctx.measureText(name).width + 6, h: fontSize + 4 },
+				still.k,
+				index < revealedStations.length
+			);
+		});
+	});
+
 	const layout = $derived.by(() => {
 		// a bus's answer: the map is its stops' alone, the districts' names fade out
 		if (!named || !still || stops) return { names: [], preferBelow: false };
-		const place = (blocked: Rect[]) => visibleNames(labels, still, home.k, width, height, blocked);
+		const place = (blocked: Rect[]) =>
+			visibleNames(metro ? metroLabels : labels, still, home.k, width, height, blocked);
 		const above = captionAt(still, false);
 		if (!above) return { names: place(obstacles), preferBelow: false };
 		const withCaption = (p: Point) =>
@@ -560,8 +661,9 @@
 		let x = after.x - ((before.x - camera.x) * k) / camera.k,
 			y = after.y - ((before.y - camera.y) * k) / camera.k;
 		if (browse) {
-			x = Math.min(width / 2 - box.x * k, Math.max(width / 2 - (box.x + box.w) * k, x));
-			y = Math.min(height / 2 - box.y * k, Math.max(height / 2 - (box.y + box.h) * k, y));
+			const limit = metro ? held : box;
+			x = Math.min(width / 2 - limit.x * k, Math.max(width / 2 - (limit.x + limit.w) * k, x));
+			y = Math.min(height / 2 - limit.y * k, Math.max(height / 2 - (limit.y + limit.h) * k, y));
 		}
 		camera = { k, x, y };
 	}
@@ -593,6 +695,7 @@
 		pointers.set(e.pointerId, p);
 	}
 	function activate(slug: string) {
+		if (metro && !browse && !stations.some((s) => s.slug === slug)) return;
 		if (learn && onnavigate && area.slug === WORLD) onnavigate(slug);
 		else if (learn && onnavigate && slug === 'country-uz') onnavigate(COUNTRY);
 		else if (onnavigate && area.slug === COUNTRY) onnavigate(slug === CITY ? REGION : slug);
@@ -628,6 +731,36 @@
 		if (hit?.closest('.plain-ground')) {
 			lastTap = undefined;
 			return;
+		}
+		if (metro) {
+			// Labels are a pointer-transparent overlay so drags and pinches reach the map.
+			const label =
+				still === camera &&
+				shownNames.find((name) => {
+					const center = screen(name);
+					return Math.abs(center.x - p.x) <= name.w / 2 && Math.abs(center.y - p.y) <= name.h / 2;
+				});
+			if (label) {
+				tap(label.slug);
+				return;
+			}
+			const nearby = stations
+				.map((s) => {
+					const dot = screen(onMap(s));
+					return { slug: s.slug, distance: Math.hypot(dot.x - p.x, dot.y - p.y) };
+				})
+				.filter((s) => s.distance <= 12)
+				.sort((a, b) => a.distance - b.distance);
+			if (nearby.length > 1 && zoomAt(p)) {
+				zoomStarted = performance.now();
+				lastTap = undefined;
+				return;
+			}
+			if (nearby.length) {
+				tap(nearby[0].slug);
+				return;
+			}
+			if (!browse) return;
 		}
 		if (!onBigCountry(hit, p) && crowded(p) && zoomAt(p)) {
 			zoomStarted = performance.now();
@@ -798,8 +931,8 @@
 								class:selected={s.slug === selected}
 								class:wrong={misses.includes(s.slug)}
 								class:correct={s.slug === correct || s.slug === right}
-								role={interactive ? 'button' : 'img'}
-								tabindex={interactive ? 0 : undefined}
+								role={interactive && (!metro || browse) ? 'button' : 'img'}
+								tabindex={interactive && (!metro || browse) ? 0 : undefined}
 								aria-label={tx(area.names[s.slug])}
 								onkeydown={(e) => keys(e, s.slug)}
 							/>
@@ -829,6 +962,19 @@
 									fill="url(#{uid}-shine)"
 								/></g
 							>{/if}
+						{#if metro}<MetroLayer
+								map={metro}
+								scale={camera.k * sx}
+								active={metroActive}
+								neighbours={metroReveal}
+								grey={greyMetro}
+								pulse={!!asked && !metroReveal}
+								correct={metroReveal && focusCorrection && !!correct}
+								wrong={missedStation?.slug}
+								known={knownStations}
+								{browse}
+								{onpick}
+							/>{/if}
 					</g>
 				</g>
 			</g>
@@ -883,11 +1029,19 @@
 			{/each}
 		</svg>
 		{#if named}
-			<svg class="names" class:quiet={!browse} aria-hidden="true" style:--name-size="{fontSize}px">
-				{#each shownNames as l (l.slug)}
+			<svg
+				class="names"
+				class:quiet={!browse && !metro}
+				aria-hidden="true"
+				style:--name-size="{fontSize}px"
+			>
+				{#each metro && still !== camera ? [] : shownNames as l (l.slug)}
 					{@const p = screen(l)}
 					<text
-						transition:fade={{ duration: homeMark || prefersReducedMotion.current ? 0 : 150 }}
+						transition:fade={{
+							duration: metro || homeMark || prefersReducedMotion.current ? 0 : 150
+						}}
+						data-label={metro ? l.slug : undefined}
 						x={p.x}
 						y={p.y}>{l.name}</text
 					>
@@ -909,6 +1063,7 @@
 		{/if}
 		{#if caption && anchor}<span
 				class="cap caption"
+				class:station-caption={browse && !!activeStation}
 				class:hinted={!!captionHint}
 				bind:clientWidth={captionWidth}
 				bind:clientHeight={captionHeight}
@@ -935,15 +1090,24 @@
 				class="cap zoom"
 				class:browse
 				aria-label={t('zoomOut')}
-				onclick={() => move(home, true)}>−</button
+				onclick={() => {
+					if (browse && activeStation) onpick?.('');
+					move(home, true);
+				}}>−</button
 			>{/if}
 		<!-- KADASTR: the source at the tab map's corner; a quiz shows it under its question. -->
-		{#if area.credit && browse}<div
+		{#if (area.credit || metro) && browse}<div
 				class="credit"
 				bind:clientWidth={creditWidth}
 				bind:clientHeight={creditHeight}
 			>
-				<MahallaCredit />
+				{#if metro}<a
+						class="osm"
+						href="https://www.openstreetmap.org/copyright"
+						target="_blank"
+						rel="noopener">{t('osmShort')}</a
+					>
+				{:else}<MahallaCredit />{/if}
 			</div>{/if}
 	</div>
 </div>
@@ -955,6 +1119,18 @@
 		right: calc(var(--fit-inset) + 8px);
 		bottom: 8px;
 		line-height: 1;
+	}
+	.osm {
+		color: var(--on-ground-3);
+		font-size: 10px;
+		text-shadow: 0 0 3px var(--cap-lip);
+	}
+	.caption.station-caption {
+		width: max-content;
+		max-width: calc(100% - 2 * var(--fit-inset) - 128px);
+		white-space: normal;
+		text-align: center;
+		text-wrap: balance;
 	}
 	.fit-frame {
 		width: 100%;

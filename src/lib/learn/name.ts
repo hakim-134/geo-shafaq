@@ -4,11 +4,13 @@ import type { Schemas } from '#lib/api/client.js';
 import { t, tx } from '#lib/i18n/index.svelte.js';
 import { shortName } from '#lib/maps/progress.js'; // KADASTR: compact quiz titles.
 import { WORLD, type Area } from '#lib/maps/area.js';
+import { isMetroTopic } from '#lib/maps/metro.js';
 
 export function quizName(
 	card: Pick<Schemas['QuizCard'], 'topic'>,
 	area: Pick<Area, 'slug' | 'name'>
 ) {
+	if (isMetroTopic(card.topic)) return t(card.topic);
 	const place = tx(area.name);
 	switch (card.topic) {
 		case 'regions':

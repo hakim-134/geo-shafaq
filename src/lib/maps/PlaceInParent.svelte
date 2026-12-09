@@ -106,6 +106,8 @@
 </script>
 
 <script lang="ts">
+	import MetroLayer from './MetroLayer.svelte';
+	import type { MetroMap } from './metro.js';
 	// Two ways in:
 	// - place: a place's slug, and that is all. The server says what frames it (Jondor in Buxoro
 	//   viloyati, Tashkent city in Toshkent viloyati, a region in Uzbekistan, Uzbekistan whole).
@@ -141,6 +143,9 @@
 		on = 'ground',
 		color,
 		label,
+		metro,
+		station,
+		knownStations,
 		routes = []
 	}: {
 		place?: string;
@@ -155,6 +160,9 @@
 		on?: 'ground' | 'panel';
 		color?: string;
 		label?: string;
+		metro?: MetroMap;
+		station?: string;
+		knownStations?: string[];
 		routes?: { d: string; on?: boolean }[];
 	} = $props();
 	const deep = $derived(color && `color-mix(in srgb, ${color} 62%, #000)`);
@@ -230,7 +238,7 @@
 				w: drawing.width,
 				h: drawing.height
 			};
-		const pts = [...drawing.shapes, ...routes].flatMap((s) => points(s.d));
+		const pts = [...drawing.shapes, ...routes, ...(metro?.lines ?? [])].flatMap((s) => points(s.d));
 		const [x0, y0, x1, y1] = boxOf(pts);
 		const pad = Math.max(x1 - x0, y1 - y0) * 0.03;
 		if (!round)
@@ -370,6 +378,7 @@
 			{#each routes.filter((r) => !r.on) as r, i (i)}<path d={r.d} class="route" />{/each}
 			{#each routes.filter((r) => r.on) as r, i (i)}<path d={r.d} class="route-edge" />{/each}
 			{#each routes.filter((r) => r.on) as r, i (i)}<path d={r.d} class="route-on" />{/each}
+			{#if metro}<MetroLayer map={metro} {scale} face active={station} known={knownStations} />{/if}
 		</svg>
 	{/if}
 </span>

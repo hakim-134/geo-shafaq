@@ -343,7 +343,12 @@
 			</div>
 		{/if}
 
-		<footer class="credits">{t('credits')}</footer>
+		<footer class="credits">
+			{t('credits')} ·
+			<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+				>{t('osmCredit')}</a
+			>
+		</footer>
 	</main>
 </div>
 

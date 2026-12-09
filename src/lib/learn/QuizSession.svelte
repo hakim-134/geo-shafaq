@@ -30,11 +30,13 @@
 	import { saveAnswer } from './save.js';
 	import MahallaCredit from '#lib/maps/MahallaCredit.svelte'; // KADASTR: result attribution.
 	import Atlas from '#lib/maps/Atlas.svelte';
+	import { nearestStations, stationInfo, type MetroMap } from '#lib/maps/metro.js';
 	import { busColumns, type BusMap } from '#lib/maps/buses.js';
 
 	let {
 		quiz,
 		base,
+		metro,
 		buses,
 		mode,
 		kind,
@@ -46,6 +48,7 @@
 	}: {
 		quiz: Schemas['Quiz'];
 		base: Area;
+		metro?: MetroMap;
 		buses?: BusMap; // Tashkent's buses: the line is drawn, the player picks its number
 		mode: Mode;
 		kind: Kind;
@@ -84,7 +87,7 @@
 	// back to the card as it was set: its place, quiz, find or name, and level
 	const back = $derived(
 		`/learn?at=${encodeURIComponent(base.slug)}&quiz=${quiz.card.id}` +
-			(buses ? '' : `&kind=${kind}`) +
+			(buses || metro ? '' : `&kind=${kind}`) +
 			`&size=${levelSize}`
 	);
 	const lookup = $derived(Object.fromEntries(quiz.items.map((i) => [i.id, i])));
@@ -138,7 +141,14 @@
 	const correction = $derived(phase === 'partMiss' || phase === 'wrong');
 	// a bus: the asked line; after the answer, right or wrong, its stops and "Davom etish"
 	const route = $derived(item && byRoute[item.id]);
-	const answered = $derived(!!route && (phase === 'right' || phase === 'wrong'));
+	const station = $derived(stationInfo(metro, target));
+	const byLine = $derived(
+		Object.fromEntries((metro?.lines ?? []).map((line) => [line.slug, line]))
+	);
+	const askLine = $derived(quiz.card.topic === 'metro-lines');
+	const solution = $derived(askLine ? station?.line.slug : target);
+	let controlsHeight = $state(0);
+	const answered = $derived((!!metro || !!route) && (phase === 'right' || phase === 'wrong'));
 	const playing = $derived(!!item && phase !== 'cheer' && phase !== 'loading' && phase !== 'error');
 	const low = $derived(mode === 'test' && phase === 'ask' && remaining < 5000);
 	const allKnown = $derived(items.every((i) => i.known));
@@ -160,16 +170,22 @@
 	);
 	const known = $derived(returned?.known ?? items.filter((i) => i.known).length);
 	const best = $derived(returned?.bests.find((b) => b.size === levelSize) ?? previous);
-	const placeName = (slug: string) => tx(area.names[slug] ?? byPlace[slug]?.name);
-	const prompt = $derived(
-		route
-			? answered
-				? t('busNumber', { n: route.number }) // the ends are named on the map
-				: t('busWhich')
-			: kind === 'name'
-				? t(flags ? 'nameFlag' : capitals ? 'nameCapital' : 'quizWhere')
-				: tx(capitals ? item?.capital : item?.name)
+	const knownStations = $derived(
+		metro ? items.filter((i) => i.known).map((i) => i.place ?? i.id) : []
 	);
+	const placeName = (slug: string) => tx(area.names[slug] ?? byPlace[slug]?.name);
+	const prompt = $derived.by(() => {
+		if (station) {
+			const name = tx(station.station.name);
+			if (answered) return `${name} · ${tx(station.line.name)}`;
+			if (askLine) return t('metroLineQuestion', { name });
+			return kind === 'find' ? t('metroFindQuestion', { name }) : t('metro-names');
+		}
+		if (route) return answered ? t('busNumber', { n: route.number }) : t('busWhich');
+		return kind === 'name'
+			? t(flags ? 'nameFlag' : capitals ? 'nameCapital' : 'quizWhere')
+			: tx(capitals ? item?.capital : item?.name);
+	});
 	const stepHint = $derived(
 		base.slug === WORLD
 			? partStep
@@ -229,18 +245,16 @@
 			item = asked;
 			area = partStep ? base : innerArea;
 			count = (mode === 'test' ? session.attempts : session.rights) + 1;
-			choices =
-				kind === 'name'
-					? shuffled(
-							neighbours(
-								// the buses whose middles are nearest; KADASTR: the selected set's
-								// items only, the tiles on its map
-								buses?.routes ?? parts?.tiles ?? innerArea.drawing.shapes,
-								asked.place ?? asked.id,
-								choiceCount(session.attempts, levelSize)
-							)
-						).map((s) => s.slug)
-					: [];
+			const n = choiceCount(session.attempts, levelSize);
+			const slug = asked.place ?? asked.id;
+			if (kind === 'find') choices = [];
+			else if (metro && askLine) choices = metro.lines.map((line) => line.slug);
+			else if (metro) choices = shuffled(nearestStations(metro, slug, n));
+			else {
+				// A bus uses its midpoint. KADASTR: choose only from this set's tiles.
+				const tiles = buses?.routes ?? parts?.tiles ?? innerArea.drawing.shapes;
+				choices = shuffled(neighbours(tiles, slug, n)).map((s) => s.slug);
+			}
 			question++;
 			phase = 'ask';
 			remaining = limit;
@@ -288,7 +302,7 @@
 				return;
 			}
 		}
-		finish(slug === target);
+		finish(slug === solution);
 	}
 	function finish(stepRight: boolean) {
 		if (!item || phase !== 'ask') return;
@@ -301,7 +315,7 @@
 		);
 		items = items.map((i) => (i.id === item!.id ? { ...i, known: right } : i));
 		if (right) won = [...won, item.id];
-		else if (!buses && !race) void placeFace(item.place ?? item.id).catch(() => {}); // its face on the end card, ready in time
+		else if (!metro && !buses && !race) void placeFace(item.place ?? item.id).catch(() => {}); // its face on the end card, ready in time
 		const last = !session.queue.length;
 		race?.onanswer(session.attempts, timedOut ? '' : selected, right);
 		const test =
@@ -325,7 +339,7 @@
 				selected = '';
 				timer = setTimeout(next, 650);
 			}, 650);
-		} else if (!buses && (stepRight || mode === 'test')) {
+		} else if (!metro && !buses && (stepRight || mode === 'test')) {
 			// a bus waits for "Davom etish": its stops are the useful part
 			timer = setTimeout(next, stepRight ? (kind === 'name' ? 400 : 600) : 1200);
 		} else if (race) timer = setTimeout(next, 1500); // a bus in a race: its stops a moment, then on
@@ -337,7 +351,8 @@
 		<!-- KADASTR: attribute the result map directly below its borders. -->
 		<div>
 			<div class="mini">
-				{#if buses}<PlaceInParent
+				{#if metro}<PlaceInParent parent={base.slug} {metro} {knownStations} />
+				{:else if buses}<PlaceInParent
 						parent={base.slug}
 						routes={buses.routes.map((r) => ({
 							d: r.d,
@@ -399,7 +414,10 @@
 							{tx(line.from)} — {tx(line.to)}
 						{:else}<span
 								><PlaceInParent
-									place={missed.place ?? id}
+									place={metro ? undefined : (missed.place ?? id)}
+									parent={metro ? base.slug : undefined}
+									{metro}
+									station={missed.place ?? id}
 									on="panel"
 									trim={!isWorldArea(base.slug)}
 								/></span
@@ -421,6 +439,15 @@
 		<Atlas
 			{area}
 			{parts}
+			{metro}
+			metroActive={answered || kind === 'name' ? target : selected}
+			metroReveal={!!metro && answered}
+			greyMetro={askLine && phase === 'ask'}
+			knownStations={phase === 'cheer'
+				? knownStations
+				: kind === 'find' && mode === 'learn'
+					? won
+					: []}
 			colors={phase === 'cheer' ? shades(items, two) : gold}
 			asked={kind === 'name' && phase === 'ask' ? target : ''}
 			onanswer={kind === 'find' && phase === 'ask' ? submit : undefined}
@@ -430,24 +457,30 @@
 			wrong={correction ? selected : ''}
 			correct={correction ? target : ''}
 			right={phase === 'right' && !gold[target] ? target : ''}
-			{caption}
+			caption={metro && (kind !== 'find' || timedOut) ? '' : caption}
 			captionHint={caption && capitals && byPlace[selected]?.capital
 				? t('quizCapital', { name: tx(byPlace[selected].capital) })
 				: ''}
 			captionFlag={caption && flags ? byPlace[selected]?.flag : undefined}
 			shine={phase === 'cheer'}
 			reset={question}
-			headroom={race || base.credit || isWorldArea(base.slug) || buses ? headHeight + 8 : 0}
+			headroom={metro || race || base.credit || isWorldArea(base.slug) || buses
+				? headHeight + 8
+				: 0}
 			foot={phase === 'cheer'
 				? 24
 				: kind === 'find'
 					? 86
-					: buses
-						? Math.ceil(choices.length / busColumns(choices.length)) * 68 + 78 + (answered ? 78 : 0)
-						: Math.ceil(choices.length / 2) * (flags ? 80 : 64) + 78}
+					: metro
+						? controlsHeight + 80
+						: buses
+							? Math.ceil(choices.length / busColumns(choices.length)) * 68 +
+								78 +
+								(answered ? 78 : 0)
+							: Math.ceil(choices.length / 2) * (flags ? 80 : 64) + 78}
 			names={!!buses}
 			{route}
-			stops={answered}
+			stops={!!route && answered}
 			routes={buses && phase === 'cheer' ? buses.routes : []}
 			goldRoutes={items.filter((i) => i.known).map((i) => i.id)}
 		/>
@@ -459,16 +492,28 @@
 		<div class="head" bind:clientHeight={headHeight}>
 			{#if playing && item}<div
 					class="cap pill"
+					class:verdict={!!metro && answered}
 					data-item={item.id}
 					data-part={item.part}
 					data-question={question}
 					aria-live="polite"
 				>
+					{#if metro && answered}
+						<span
+							class="verdict-mark"
+							class:miss={phase === 'wrong'}
+							role="img"
+							aria-label={t(phase === 'right' ? 'answerRight' : 'answerWrong')}
+							>{phase === 'right' ? '✓' : '✗'}</span
+						>
+					{/if}
 					{#if kind === 'find' && flags && item.flag}
 						<img class="flag" src="/flags/{item.flag}.svg" alt={t('flags')} />
 					{:else}<b use:fitWords={prompt}>{prompt}</b>{/if}
 					<!-- KADASTR: the name linking a mahalla and its mavze is part of the learning question. -->
-					{#if two && kind === 'find'}<small>{t(stepHint)}</small>
+					{#if metro && answered}
+						{#if timedOut}<small>{t('timeUp')}</small>{/if}
+					{:else if two && kind === 'find'}<small>{t(stepHint)}</small>
 					{:else if kind === 'find' && (flags || capitals)}<small
 							>{t(flags ? 'findFlag' : 'findCapital')}</small
 						>
@@ -487,22 +532,29 @@
 		{#if playing}
 			{#if mode === 'test'}<span class="cap score">✓ {session.rights}</span>{/if}
 			<span class="cap count">{count} / {levelSize}</span>
-			<div class="controls" class:naming={kind === 'name'}>
+			<div class="controls" bind:clientHeight={controlsHeight} class:naming={kind === 'name'}>
 				{#if kind === 'name'}<div
 						class="choices"
 						class:numbers={!!buses}
+						class:metro-choices={!!metro}
 						style:--columns={buses ? busColumns(choices.length) : undefined}
 					>
 						{#each choices as id (id)}
 							<button
 								class="btn"
-								class:yes={(correction || phase === 'right') && id === target}
-								class:no={correction && selected === id}
+								style:--metro-colour={askLine ? byLine[id]?.colour : undefined}
+								class:metro-key={askLine}
+								class:faded={!!metro && answered && id !== solution && (askLine || id !== selected)}
+								class:yes={!askLine && (correction || phase === 'right') && id === solution}
+								class:no={!askLine && correction && selected === id}
 								data-choice={id}
 								disabled={phase !== 'ask'}
 								onclick={() => submit(id)}
 							>
-								{#if byRoute[id]}<span class="lbl">{byRoute[id].number}</span>
+								{#if askLine}{tx(byLine[id]?.name)}
+									{#if answered && (id === solution || id === selected)}<span class="line-mark"
+											>{id === solution ? '✓' : '✗'}</span
+										>{/if}{:else if byRoute[id]}<span class="lbl">{byRoute[id].number}</span>
 								{:else if flags && byPlace[id]?.flag}<img
 										class="flag"
 										src="/flags/{byPlace[id].flag}.svg"
@@ -577,6 +629,38 @@
 		min-width: 0;
 		white-space: nowrap;
 		font: 800 clamp(17px, 3.8vw, 24px)/1.15 var(--f-disp);
+	}
+	.pill.verdict {
+		grid-template-columns: auto minmax(0, 1fr);
+		align-items: center;
+		column-gap: 7px;
+		padding-inline-start: 10px;
+	}
+	.verdict b {
+		white-space: normal;
+		text-wrap: balance;
+	}
+	.verdict small {
+		grid-column: 2;
+	}
+	.verdict-mark,
+	.line-mark {
+		display: inline-grid;
+		place-items: center;
+		border-radius: 50%;
+		font-weight: 800;
+		line-height: 1;
+	}
+	.verdict-mark {
+		width: 1.3em;
+		height: 1.3em;
+		background: var(--key-hi);
+		color: var(--ring-deep);
+		font-size: clamp(17px, 3.8vw, 24px);
+	}
+	.verdict-mark.miss {
+		background: var(--red);
+		color: var(--cap-ink);
 	}
 	.flag {
 		display: block;
@@ -701,6 +785,34 @@
 	}
 	.choices button:disabled {
 		opacity: 1;
+	}
+	.metro-choices button:disabled {
+		--b-ink: var(--ink);
+		--b-a: var(--panel-2);
+		--b-b: var(--panel-2);
+		--b-c: var(--panel-2);
+		--b-lip: var(--panel-lip);
+	}
+	.metro-choices button.faded {
+		opacity: 0.45;
+	}
+	.choices .metro-key:disabled {
+		padding-inline: 24px;
+	}
+	.line-mark {
+		position: absolute;
+		right: 4px;
+		width: 1.2em;
+		height: 1.2em;
+		color: var(--ring-deep);
+		background: var(--cap-ink);
+	}
+	.choices .metro-key,
+	.choices .metro-key:disabled {
+		--b-a: color-mix(in srgb, var(--metro-colour) 26%, var(--panel));
+		--b-b: color-mix(in srgb, var(--metro-colour) 38%, var(--panel));
+		--b-c: color-mix(in srgb, var(--metro-colour) 46%, var(--panel));
+		--b-lip: var(--metro-colour);
 	}
 	/* a bus's number, big and leaning, as it reads on the bus */
 	.numbers button {

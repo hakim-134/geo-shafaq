@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { t } from '#lib/i18n/index.svelte.js';
 	import { loadQuiz } from '#lib/learn/load.js';
+	import { isMetroTopic, metroKind } from '#lib/maps/metro.js';
 	import QuizSession from '#lib/learn/QuizSession.svelte';
 	import type { Mode } from '#lib/learn/engine.js';
 	let run = $state(0);
@@ -14,8 +15,10 @@
 		void page.url.search;
 		return loadQuiz(slug);
 	});
-	function restart(nextMode: Mode, size: number, replay = false) {
-		const query = new URLSearchParams({ mode: nextMode, kind, size: String(size) });
+	function restart(metro: boolean, nextMode: Mode, size: number, replay = false) {
+		const query = new URLSearchParams({ mode: nextMode });
+		if (!metro) query.set('kind', kind);
+		query.set('size', String(size));
 		const items = page.url.searchParams.get('items');
 		if (items && replay) query.set('items', items);
 		const url = `/learn/${slug}?${query}`;
@@ -33,11 +36,15 @@
 	{:then data}
 		<QuizSession
 			{...data}
-			kind={data.buses ? 'name' : kind}
+			kind={isMetroTopic(data.quiz.card.topic)
+				? metroKind(data.quiz.card.topic)
+				: data.buses
+					? 'name'
+					: kind}
 			{mode}
 			size={Number(page.url.searchParams.get('size'))}
 			only={page.url.searchParams.get('items')?.split(',')}
-			onrestart={restart}
+			onrestart={(...args) => restart(!!data.metro, ...args)}
 		/>
 	{:catch}<div class="opening">
 			<p>{t('err_network')}</p>
