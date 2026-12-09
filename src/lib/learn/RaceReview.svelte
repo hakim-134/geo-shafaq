@@ -25,6 +25,7 @@
 	import Atlas from '#lib/maps/Atlas.svelte';
 	import MahallaCredit from '#lib/maps/MahallaCredit.svelte'; // KADASTR: the source of its faces.
 	import { isWorldArea, loadArea, quizParts, type Area } from '#lib/maps/area.js';
+	import { metroFace, metroPickNames, metroRight, reviewScene } from '#lib/maps/metro.js';
 	import { loadQuiz } from './load.js';
 	import { getQuiz } from './save.js';
 	import { raceClock } from './race-clock.js';
@@ -100,6 +101,8 @@
 	const byRoute = $derived(
 		Object.fromEntries((ready?.buses?.routes ?? []).map((r) => [r.slug, r]))
 	);
+	// the metro: a pick is judged as the server judges it (a line, a set of taps, taps in order)
+	const metro = $derived(ready?.metro);
 	function reviewParts(area: Area, data: NonNullable<typeof ready>) {
 		if (fullQuiz) return quizParts(area, fullQuiz);
 		if (!('publicMap' in data)) return quizParts(area, data.quiz);
@@ -126,7 +129,7 @@
 				return {
 					r,
 					pick,
-					right: answered && pick === target,
+					right: answered && (metro ? metroRight(id, pick, metro) : pick === target),
 					ms: answered ? r.times[n] : undefined
 				};
 			});
@@ -213,6 +216,14 @@
 								src="/flags/{q.item.flag}.svg"
 								alt=""
 							/>
+						{:else if metro}<span class="face"
+								><PlaceInParent
+									parent={base.slug}
+									{metro}
+									metroScene={metroFace(metro, q.id)}
+									on="panel"
+								/></span
+							>
 						{:else if q.item}<span class="face"
 								><PlaceInParent place={q.target} on="panel" trim={!isWorldArea(base.slug)} /></span
 							>{/if}
@@ -264,18 +275,29 @@
 								<div class="map"></div>
 							{:then area}
 								<div class="map">
-									<Atlas
-										{area}
-										parts={reviewParts(area, ready)}
-										pill={false}
-										zoomKey={false}
-										foot={12}
-										correct={line ? '' : q.target}
-										wrongs={line ? [] : picks.filter((p) => !parentPicks.includes(p))}
-										reviewRoutes={line ? picks.flatMap((p) => byRoute[p] ?? []) : undefined}
-										names={!!line}
-										route={line}
-									/>
+									{#if metro}<Atlas
+											area={base}
+											{metro}
+											metroScene={reviewScene(
+												metro,
+												q.id,
+												wrong.map((m) => m.pick)
+											)}
+											pill={false}
+											zoomKey={false}
+											foot={12}
+										/>{:else}<Atlas
+											{area}
+											parts={reviewParts(area, ready)}
+											pill={false}
+											zoomKey={false}
+											foot={12}
+											correct={line ? '' : q.target}
+											wrongs={line ? [] : picks.filter((p) => !parentPicks.includes(p))}
+											reviewRoutes={line ? picks.flatMap((p) => byRoute[p] ?? []) : undefined}
+											names={!!line}
+											route={line}
+										/>{/if}
 								</div>
 								{#if wrong.length}
 									<ul class="misses">
@@ -293,6 +315,13 @@
 												>
 												<span class="who">{m.r.player.name}</span>
 												{#if !m.pick}<span class="pick late">{t('raceTimeUp')}</span>
+												{:else if metro}{@const said = metroPickNames(metro, m.pick)}<span
+														class="pick"
+														>→ {#each said.taps as name, i (i)}{#if i}{said.joiner}{/if}<span
+																class:last={i === said.taps.length - 1 && said.taps.length > 1}
+																>{tx(name) || '—'}</span
+															>{/each}</span
+													>
 												{:else if line}<span class="pick"
 														>→ <b class="d">{byRoute[m.pick]?.number ?? '—'}</b></span
 													>
@@ -545,6 +574,10 @@
 	}
 	.pick b {
 		font-size: 18px;
+	}
+	/* a question of several taps ends at its first wrong one: the last tap, in red */
+	.pick .last {
+		color: var(--fg-danger);
 	}
 	.late {
 		color: var(--ink-3);

@@ -37,7 +37,8 @@
 	const locked = $derived(busy || changing);
 	const quiz = $derived(link.state?.quiz);
 	const card = $derived(data?.quiz.card);
-	const bus = $derived(card?.topic === 'buses');
+	// a bus and each metro step are asked one way only: the server sets it
+	const oneWay = $derived(card?.topic === 'buses' || !!data?.metro);
 	const levels = $derived(card?.levels ?? []);
 	const step = $derived(quiz ? levels.indexOf(quiz.size) : -1);
 	const first = $derived(step <= 0);
@@ -85,7 +86,7 @@
 
 <div class="quiz-map">
 	{#if data}
-		<Atlas area={data.base} {parts} learn browse routes={data.buses?.routes} />
+		<Atlas area={data.base} {parts} learn browse routes={data.buses?.routes} metro={data.metro} />
 	{:else if failed}
 		<p class="failed">
 			{t('err_network')}
@@ -99,7 +100,11 @@
 {#if quiz && card}
 	{#snippet face(on: 'ground' | 'panel')}
 		<span class="face" aria-hidden="true"
-			><PlaceInParent place={card.area} trim={!isWorldArea(card.area)} {on} /></span
+			>{#if data?.metro}<PlaceInParent
+					parent={card.area}
+					metro={data.metro}
+					{on}
+				/>{:else}<PlaceInParent place={card.area} trim={!isWorldArea(card.area)} {on} />{/if}</span
 		>
 	{/snippet}
 	{#if host}
@@ -123,8 +128,8 @@
 					onclick={() => set({ ...quiz, size: levels[step + 1] })}>›</button
 				>
 			</div>
-			<!-- a bus is asked one way only -->
-			{#if !bus}
+			<!-- a bus and a metro step are asked one way only -->
+			{#if !oneWay}
 				<div class="segmented">
 					{#each ['find', 'name'] as const as kind (kind)}<button
 							aria-pressed={quiz.kind === kind}
@@ -143,7 +148,7 @@
 			{@render face('ground')}
 			<b>{name}</b>
 			<span>{t('raceQuestions', { n: quiz.size })}</span>
-			{#if !bus}<span>{t(quiz.kind === 'find' ? 'quizFind' : 'quizName')}</span>{/if}
+			{#if !oneWay}<span>{t(quiz.kind === 'find' ? 'quizFind' : 'quizName')}</span>{/if}
 		</p>
 	{/if}
 {/if}

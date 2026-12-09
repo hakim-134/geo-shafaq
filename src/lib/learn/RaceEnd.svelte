@@ -98,10 +98,13 @@
 	{#snippet body()}
 		<p class="race-quiz">
 			{#if quizData}<span class="race-face" aria-hidden="true"
-					><PlaceInParent
-						place={quizData.quiz.card.area}
-						trim={!isWorldArea(quizData.quiz.card.area)}
-					/></span
+					>{#if quizData.metro}<PlaceInParent
+							parent={quizData.quiz.card.area}
+							metro={quizData.metro}
+						/>{:else}<PlaceInParent
+							place={quizData.quiz.card.area}
+							trim={!isWorldArea(quizData.quiz.card.area)}
+						/>{/if}</span
 				><b>{quizTitle}</b>{/if}
 			<span>{t('raceQuestions', { n: quiz.size })}</span>
 		</p>

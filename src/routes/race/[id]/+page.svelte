@@ -16,6 +16,7 @@
 	import ShareSheet from '#lib/components/ShareSheet.svelte';
 	import PlaceInParent from '#lib/maps/PlaceInParent.svelte';
 	import { isWorldArea } from '#lib/maps/area.js';
+	import { isMetroTopic } from '#lib/maps/metro.js';
 	import RaceReview from '#lib/learn/RaceReview.svelte';
 	import { publicRaceKey } from '#lib/learn/public-review.js';
 	import RaceGain from '#lib/learn/RaceGain.svelte';
@@ -79,7 +80,8 @@
 		const q = new URLSearchParams();
 		if (race.quiz.area.slug !== COUNTRY) q.set('at', race.quiz.area.slug);
 		q.set('quiz', race.quiz.id);
-		if (race.quiz.topic !== 'buses') q.set('kind', race.quiz.kind);
+		if (race.quiz.topic !== 'buses' && !isMetroTopic(race.quiz.topic))
+			q.set('kind', race.quiz.kind);
 		q.set('size', String(race.quiz.size));
 		return `/learn?${q}`;
 	});

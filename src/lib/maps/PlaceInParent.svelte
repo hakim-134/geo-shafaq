@@ -107,7 +107,7 @@
 
 <script lang="ts">
 	import MetroLayer from './MetroLayer.svelte';
-	import type { MetroMap } from './metro.js';
+	import type { MetroMap, MetroScene } from './metro.js';
 	// Two ways in:
 	// - place: a place's slug, and that is all. The server says what frames it (Jondor in Buxoro
 	//   viloyati, Tashkent city in Toshkent viloyati, a region in Uzbekistan, Uzbekistan whole).
@@ -144,7 +144,7 @@
 		color,
 		label,
 		metro,
-		station,
+		metroScene,
 		knownStations,
 		routes = []
 	}: {
@@ -161,7 +161,7 @@
 		color?: string;
 		label?: string;
 		metro?: MetroMap;
-		station?: string;
+		metroScene?: MetroScene; // a metro item's face (metroFace): its lines, its stretch, its dot
 		knownStations?: string[];
 		routes?: { d: string; on?: boolean }[];
 	} = $props();
@@ -378,7 +378,13 @@
 			{#each routes.filter((r) => !r.on) as r, i (i)}<path d={r.d} class="route" />{/each}
 			{#each routes.filter((r) => r.on) as r, i (i)}<path d={r.d} class="route-edge" />{/each}
 			{#each routes.filter((r) => r.on) as r, i (i)}<path d={r.d} class="route-on" />{/each}
-			{#if metro}<MetroLayer map={metro} {scale} face active={station} known={knownStations} />{/if}
+			{#if metro}<MetroLayer
+					map={metro}
+					{scale}
+					face
+					scene={metroScene}
+					known={knownStations}
+				/>{/if}
 		</svg>
 	{/if}
 </span>

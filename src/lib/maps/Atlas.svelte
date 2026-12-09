@@ -10,7 +10,7 @@
 	import { t, tx } from '#lib/i18n/index.svelte.js';
 	import { bounds, CITY, REGION, WORLD, isWorldArea, type Area, type quizParts } from './area.js';
 	import MetroLayer from './MetroLayer.svelte';
-	import { stationInfo, stationLabel, type MetroMap } from './metro.js';
+	import { stationInfo, stationLabel, type MetroMap, type MetroScene } from './metro.js';
 	import { alongLine, placeStops, type BusRoute } from './buses.js';
 
 	// The shared atlas for Play, Friends and Learn. Browsing opens parts in place and selects
@@ -50,6 +50,7 @@
 		metroReveal = false,
 		greyMetro = false,
 		knownStations = [],
+		metroScene, // the metro's steps 3, 4, 5 and a race's review: what is lit, named and framed
 		routes = [], // Tashkent's buses over the city (the tab, a learned set): taps pass through
 		goldRoutes = [], // of them, the ones the player knows
 		reviewRoutes, // a race review: the wrongly picked buses, compared with the asked route
@@ -89,6 +90,7 @@
 		metroReveal?: boolean;
 		greyMetro?: boolean;
 		knownStations?: string[];
+		metroScene?: MetroScene;
 		routes?: BusRoute[];
 		goldRoutes?: string[];
 		reviewRoutes?: BusRoute[];
@@ -129,18 +131,40 @@
 		sy = $derived(box.h / area.drawing.height);
 	// the drawing's units in the camera's (a bus's line and stops are in the city's drawing)
 	const onMap = (p: Point) => ({ x: box.x + p.x * sx, y: box.y + p.y * sy });
-	const named = $derived(browse || names || metroReveal);
+	const scene = $derived(metro ? metroScene : undefined);
+	// by what they hold, so a new scene with the same names and frame (a tap in Tartib) doesn't
+	// move the camera or hide the names while it glides
+	const sceneOn = $derived(!!scene);
+	const sceneNamed = $derived(scene?.named?.join(',') ?? '');
+	const sceneFrame = $derived(scene?.frame?.join(',') ?? '');
+	const named = $derived(browse || names || metroReveal || !!sceneNamed);
 	const stations = $derived(metro?.lines.flatMap((line) => line.stations) ?? []);
-	const activeStation = $derived(stationInfo(metro, metroActive, metroReveal && !browse));
+	const activeStation = $derived(
+		sceneOn ? undefined : stationInfo(metro, metroActive, metroReveal && !browse)
+	);
+	const pickStations = (list: string) =>
+		list
+			? [...new Set(list.split(','))].flatMap((slug) => stations.filter((s) => s.slug === slug))
+			: [];
 	const revealedStations = $derived(
-		activeStation && metroReveal ? [activeStation.station, ...activeStation.neighbours] : []
+		sceneOn
+			? pickStations(sceneNamed)
+			: activeStation && metroReveal
+				? [activeStation.station, ...activeStation.neighbours]
+				: []
 	);
 	const missedStation = $derived(
-		metroReveal && focusCorrection && wrong ? stations.find((s) => s.slug === wrong) : undefined
+		(metroReveal || sceneOn) && focusCorrection && wrong
+			? stations.find((s) => s.slug === wrong)
+			: undefined
 	);
 	const stationBounds = $derived.by(() => {
-		if (!revealedStations.length) return;
-		const framed = missedStation ? [...revealedStations, missedStation] : revealedStations;
+		const framed = sceneOn
+			? pickStations(sceneFrame)
+			: missedStation
+				? [...revealedStations, missedStation]
+				: revealedStations;
+		if (!framed.length) return;
 		return union(framed.map((s) => ({ ...onMap(s), w: 0, h: 0 })));
 	});
 	// KADASTR: only the selected quiz's places are tiles.
@@ -482,7 +506,7 @@
 		if (metro && still)
 			for (const station of stations) {
 				const p = onMap(station);
-				const radius = station.slug === metroActive ? 9 : 5;
+				const radius = station.slug === metroActive || scene?.lit?.includes(station.slug) ? 9 : 5;
 				rects.push({
 					x: p.x * still.k + still.x - radius,
 					y: p.y * still.k + still.y - radius,
@@ -733,8 +757,18 @@
 			return;
 		}
 		if (metro) {
-			// Labels are a pointer-transparent overlay so drags and pinches reach the map.
+			const nearby = stations
+				.map((s) => {
+					const dot = screen(onMap(s));
+					return { slug: s.slug, distance: Math.hypot(dot.x - p.x, dot.y - p.y) };
+				})
+				.filter((s) => s.distance <= 12)
+				.sort((a, b) => a.distance - b.distance);
+			// Labels are a pointer-transparent overlay so drags and pinches reach the map. In a
+			// quiz a dot under the finger wins over a name beside it (Qo‘shnilar names the asked
+			// station while its neighbours are tapped).
 			const label =
+				(browse || !nearby.length) &&
 				still === camera &&
 				shownNames.find((name) => {
 					const center = screen(name);
@@ -744,13 +778,6 @@
 				tap(label.slug);
 				return;
 			}
-			const nearby = stations
-				.map((s) => {
-					const dot = screen(onMap(s));
-					return { slug: s.slug, distance: Math.hypot(dot.x - p.x, dot.y - p.y) };
-				})
-				.filter((s) => s.distance <= 12)
-				.sort((a, b) => a.distance - b.distance);
 			if (nearby.length > 1 && zoomAt(p)) {
 				zoomStarted = performance.now();
 				lastTap = undefined;
@@ -972,6 +999,7 @@
 								correct={metroReveal && focusCorrection && !!correct}
 								wrong={missedStation?.slug}
 								known={knownStations}
+								{scene}
 								{browse}
 								{onpick}
 							/>{/if}

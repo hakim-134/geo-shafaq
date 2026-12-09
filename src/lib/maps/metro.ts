@@ -3,13 +3,41 @@ import { neighbours } from '#lib/learn/engine.js';
 import type { MapName } from './names.js';
 
 export type MetroMap = Schemas['MetroMap'];
+export type MetroLine = MetroMap['lines'][number];
+export type MetroStation = MetroLine['stations'][number];
+type Text = Schemas['Text'];
 type Card = Schemas['QuizCard'];
-// The order of the metro card's steps, each with its own levels and progress.
-export const metroTopics = ['metro-lines', 'metro-stations', 'metro-names'] as const;
+// The order of the metro card's steps, each with its own levels and progress (decision 0044).
+export const metroTopics = [
+	'metro-lines',
+	'metro-stations',
+	'metro-meetings',
+	'metro-neighbours',
+	'metro-order',
+	'metro-names'
+] as const;
 export type MetroTopic = (typeof metroTopics)[number];
 export const isMetroTopic = (topic?: string): topic is MetroTopic =>
 	metroTopics.some((step) => step === topic);
-export const metroKind = (topic: MetroTopic) => (topic === 'metro-stations' ? 'find' : 'name');
+/** How each step is asked, as the server sets it for a room: a tap on the map, or keys under it. */
+export const metroKind = (topic: MetroTopic) =>
+	topic === 'metro-stations' || topic === 'metro-meetings' || topic === 'metro-neighbours'
+		? 'find'
+		: 'name';
+/** Sinov's clock for a question, as the server's race clock (RoomRace): milliseconds. */
+export function metroClock(topic: MetroTopic) {
+	switch (topic) {
+		case 'metro-stations':
+		case 'metro-meetings':
+			return 15000;
+		case 'metro-neighbours':
+			return 20000;
+		case 'metro-order':
+			return 60000;
+		default:
+			return 10000;
+	}
+}
 
 export function openingStep<T extends Pick<Card, 'known' | 'count'>>(steps: T[]) {
 	return steps.find((step) => step.known < step.count) ?? steps.at(-1);
@@ -46,6 +74,372 @@ export function stationInfo(map: MetroMap | undefined, slug: string, quizReveal 
 export function nearestStations(map: MetroMap, slug: string, count: number) {
 	const tiles = map.lines.flatMap((line) => line.stations.map((s) => ({ slug: s.slug, label: s })));
 	return neighbours(tiles, slug, count).map((s) => s.slug);
+}
+
+/** A line's name without "yo‘li", "line", "линия": "Chilonzor", "Circle", "Чиланзарская". */
+export function lineShort(line: Pick<MetroLine, 'name'>): Text {
+	const { uz, ru, en } = line.name;
+	return {
+		uz: uz.replace(/ yo‘li$/, ''),
+		ru: ru.replace(/ линия$/, ''),
+		en: en.replace(/ line$/, '')
+	};
+}
+
+// ---------- the questions (QuizItem.id), as the server asks and judges them ----------
+
+/** What a metro item asks: steps 1, 2 and 6 about one station; 3 a meeting of two lines or a
+ *  meeting station's pair; 4 a station's neighbours; 5 a stretch of a line in order. */
+export type MetroQuestion =
+	| { kind: 'station'; station: MetroStation; line: MetroLine; askLine: boolean }
+	| { kind: 'meet'; lines: [MetroLine, MetroLine]; pair: [MetroStation, MetroStation] }
+	| { kind: 'pair'; station: MetroStation; line: MetroLine; pair: MetroStation }
+	| { kind: 'side'; station: MetroStation; line: MetroLine; neighbours: MetroStation[] }
+	| { kind: 'order'; line: MetroLine; stations: MetroStation[] };
+
+function lineOf(map: MetroMap, slug: string) {
+	for (const line of map.lines) {
+		const i = line.stations.findIndex((s) => s.slug === slug);
+		if (i >= 0) return { line, i };
+	}
+}
+
+/** The other station of a meeting, when the station is at one. */
+export function meetingPair(map: MetroMap, slug: string) {
+	return map.meetings.find((pair) => pair.includes(slug))?.find((s) => s !== slug);
+}
+
+export function metroQuestion(map: MetroMap | undefined, id: string): MetroQuestion | undefined {
+	if (!map) return;
+	const station = (slug: string) => {
+		const at = lineOf(map, slug);
+		return at && { station: at.line.stations[at.i], line: at.line, i: at.i };
+	};
+	let m = /^metro(line|name|side|pair)?-(.+)$/.exec(id);
+	if (m) {
+		const at = station(`metro-${m[2]}`);
+		if (!at) return;
+		if (m[1] === 'pair') {
+			const pair = meetingPair(map, at.station.slug);
+			const other = pair ? station(pair) : undefined;
+			if (!other) return;
+			return { kind: 'pair', station: at.station, line: at.line, pair: other.station };
+		}
+		if (m[1] === 'side')
+			return {
+				kind: 'side',
+				station: at.station,
+				line: at.line,
+				neighbours: at.line.stations.filter((_, j) => Math.abs(j - at.i) === 1)
+			};
+		return { kind: 'station', station: at.station, line: at.line, askLine: m[1] === 'line' };
+	}
+	m = /^metromeet-([a-z]+)-([a-z]+)$/.exec(id);
+	if (m) {
+		const a = map.lines.find((l) => l.slug === m![1]),
+			b = map.lines.find((l) => l.slug === m![2]);
+		if (!a || !b) return;
+		for (const [x, y] of map.meetings) {
+			const sx = station(x),
+				sy = station(y);
+			if (!sx || !sy) continue;
+			if (sx.line === a && sy.line === b)
+				return { kind: 'meet', lines: [a, b], pair: [sx.station, sy.station] };
+			if (sx.line === b && sy.line === a)
+				return { kind: 'meet', lines: [a, b], pair: [sy.station, sx.station] };
+		}
+		return;
+	}
+	m = /^metroorder-([a-z]+)(?:-(\d+)-(\d+))?$/.exec(id);
+	if (m) {
+		const line = map.lines.find((l) => l.slug === m![1]);
+		if (!line) return;
+		const from = m[2] ? Number(m[2]) : 1,
+			to = m[3] ? Number(m[3]) : line.stations.length;
+		if (from < 1 || to > line.stations.length || to - from < 1) return;
+		return { kind: 'order', line, stations: line.stations.slice(from - 1, to) };
+	}
+}
+
+/** The right answer as the server keeps it (`learn.Item.Answer`): a station or a line's slug;
+ *  "a|b" either station of a meeting; "a+b" the neighbours as a set; "a>b>c" a stretch in order. */
+export function metroTarget(q: MetroQuestion) {
+	switch (q.kind) {
+		case 'station':
+			return q.askLine ? q.line.slug : q.station.slug;
+		case 'meet':
+			return q.pair.map((s) => s.slug).join('|');
+		case 'pair':
+			return q.pair.slug;
+		case 'side':
+			return q.neighbours
+				.map((s) => s.slug)
+				.sort()
+				.join('+');
+		case 'order':
+			return q.stations.map((s) => s.slug).join('>');
+	}
+}
+
+/** The server's judge (`learn.Right`): a pick (`RoomRaceAnswer.pick`) against a target. */
+export function metroJudge(target: string, pick: string) {
+	if (!pick || !target) return false;
+	if (target.includes('>')) {
+		const want = target.split('>'),
+			got = pick.split('>');
+		return (
+			got.length === want.length &&
+			(got.every((s, i) => s === want[i]) || got.every((s, i) => s === want[want.length - 1 - i]))
+		);
+	}
+	if (target.includes('+')) {
+		const want = new Set(target.split('+')),
+			got = pick.split('+');
+		return (
+			got.length === want.size && new Set(got).size === got.length && got.every((s) => want.has(s))
+		);
+	}
+	if (target.includes('|')) return target.split('|').includes(pick);
+	return pick === target;
+}
+
+/** Right or wrong, as the server judges a race's answer: from the item's id and the map. */
+export function metroRight(itemId: string, pick: string, map: MetroMap | undefined) {
+	const q = metroQuestion(map, itemId);
+	return !!q && metroJudge(metroTarget(q), pick);
+}
+
+const each = (f: (lang: keyof Text) => string): Text => ({ uz: f('uz'), ru: f('ru'), en: f('en') });
+
+/** An item as the server names it (`QuizItem`), for a shared race's page. */
+export function metroItem(map: MetroMap, id: string) {
+	const q = metroQuestion(map, id);
+	if (!q) return;
+	switch (q.kind) {
+		case 'station':
+			return {
+				id,
+				name: q.station.name,
+				place: id.startsWith('metro-') ? undefined : q.station.slug
+			};
+		case 'side':
+		case 'pair':
+			return { id, name: q.station.name, place: q.station.slug };
+		case 'meet':
+			return { id, name: each((l) => `${q.lines[0].name[l]} ↔ ${q.lines[1].name[l]}`) };
+		case 'order':
+			return {
+				id,
+				name:
+					q.stations.length === q.line.stations.length
+						? q.line.name
+						: each(
+								(l) => `${q.line.name[l]}: ${q.stations[0].name[l]} – ${q.stations.at(-1)!.name[l]}`
+							)
+			};
+	}
+}
+
+/** What a race's pick names, tap by tap: a line, or the stations in the order tapped. */
+export function metroPickNames(map: MetroMap, pick: string) {
+	const line = map.lines.find((l) => l.slug === pick);
+	if (line) return { taps: [line.name], joiner: '' };
+	const joiner = pick.includes('>') ? ' › ' : pick.includes('+') ? ' + ' : '';
+	const taps = pick
+		.split(/[>+]/)
+		.map((slug) => lineOf(map, slug))
+		.map((at) => (at ? at.line.stations[at.i].name : undefined));
+	return { taps, joiner };
+}
+
+// ---------- what the metro's map shows ----------
+
+/** How the metro is drawn for a question or a face: which lines keep their colour, which dots
+ *  are lit, found (green), missed (red) or blinking (the right answer after a miss), which bars
+ *  of a meeting are lit, which stations are named, and what the camera frames. */
+export type MetroScene = {
+	lines?: string[]; // in colour; the rest grey. Absent: every line in colour
+	stretch?: { line: string; stations: string[] }; // only this part of its line bold
+	lit?: string[]; // the asked station: gold
+	pulse?: boolean; // its halo breathes (while asking)
+	picked?: string; // the tapped dot, before "Tasdiqlash"
+	found?: string[];
+	wrong?: string[];
+	blink?: string[];
+	bars?: string[]; // a meeting's bar is lit when one of its stations is here
+	named?: string[];
+	frame?: string[];
+};
+
+/** A station and the ones next to it on its line: what frames it. */
+const around = (map: MetroMap, slug: string) => {
+	const at = stationInfo(map, slug);
+	return at ? [slug, ...at.neighbours.map((s) => s.slug)] : [slug];
+};
+const slugs = (stations: MetroStation[]) => stations.map((s) => s.slug);
+
+/** The metro's map for steps 3, 4 and 5: while asking (taps so far, the dot picked) and after
+ *  the answer (`miss` the wrong tap, if any). */
+export function questionScene(
+	map: MetroMap,
+	q: Exclude<MetroQuestion, { kind: 'station' }>,
+	at: { phase: 'ask' | 'right' | 'wrong'; picked?: string; taps: string[]; miss?: string }
+): MetroScene {
+	const asking = at.phase === 'ask',
+		right = at.phase === 'right';
+	const miss = !asking && at.miss ? [at.miss] : [];
+	switch (q.kind) {
+		case 'meet':
+		case 'pair': {
+			const pair = q.kind === 'meet' ? slugs(q.pair) : [q.station.slug, q.pair.slug];
+			const lines = q.kind === 'meet' ? q.lines.map((l) => l.slug) : undefined;
+			// the named station is not lit while asked: its pair is the dot beside it
+			const lit = q.kind === 'pair' && !asking ? [q.station.slug] : [];
+			if (asking) return { lines, lit, pulse: true, picked: at.picked };
+			const answer = q.kind === 'meet' ? pair : [q.pair.slug];
+			return {
+				lines,
+				lit,
+				found: right ? answer : [],
+				blink: right ? [] : answer,
+				wrong: miss,
+				bars: pair,
+				named: pair, // the miss is named by the map's "Bu — …", as in step 2
+				frame: [...pair.flatMap((s) => around(map, s)), ...miss]
+			};
+		}
+		case 'side': {
+			const station = q.station.slug,
+				all = slugs(q.neighbours);
+			if (asking)
+				return { lit: [station], pulse: true, found: at.taps, named: [station, ...at.taps] };
+			return {
+				lit: [station],
+				found: right ? all : at.taps,
+				blink: right ? [] : all.filter((s) => !at.taps.includes(s)),
+				wrong: miss,
+				named: [station, ...all],
+				// two each side on its line, as steps 1, 2 and 6 frame a station
+				frame: [
+					station,
+					...(stationInfo(map, station, true)?.neighbours.map((s) => s.slug) ?? []),
+					...miss
+				]
+			};
+		}
+		case 'order': {
+			const all = slugs(q.stations);
+			const drawn = {
+				lines: [q.line.slug],
+				stretch: { line: q.line.slug, stations: all },
+				frame: all
+			};
+			if (asking) return { ...drawn, found: at.taps, named: at.taps };
+			return {
+				...drawn,
+				found: right ? all : at.taps,
+				wrong: miss,
+				blink: right ? [] : all.filter((s) => !at.taps.includes(s) && !miss.includes(s)),
+				named: all
+			};
+		}
+	}
+}
+
+/** A race's question, opened in its review: the right answer and the racers' wrong taps. */
+export function reviewScene(map: MetroMap, id: string, picks: string[]): MetroScene | undefined {
+	const q = metroQuestion(map, id);
+	if (!q) return;
+	const stations = new Set(map.lines.flatMap((l) => slugs(l.stations)));
+	// each wrong pick's last tap: the one that ended it
+	const missed = [
+		...new Set(picks.map((p) => p.split(/[>+]/).at(-1) ?? '').filter((s) => stations.has(s)))
+	];
+	switch (q.kind) {
+		case 'station': {
+			const s = q.station.slug;
+			const wrong = q.askLine ? [] : missed.filter((p) => p !== s);
+			return {
+				lines: q.askLine ? [q.line.slug] : undefined,
+				lit: q.askLine ? [s] : [],
+				found: q.askLine ? [] : [s],
+				wrong,
+				named: [s, ...wrong],
+				frame: [...around(map, s), ...wrong]
+			};
+		}
+		case 'order':
+			return questionScene(map, q, { phase: 'right', taps: [] });
+		default: {
+			const scene = questionScene(map, q, { phase: 'right', taps: [] });
+			const answer = new Set([...(scene.found ?? []), ...(scene.lit ?? [])]);
+			const wrong = missed.filter((p) => !answer.has(p));
+			return {
+				...scene,
+				wrong,
+				named: [...(scene.named ?? []), ...wrong],
+				frame: [...(scene.frame ?? []), ...wrong]
+			};
+		}
+	}
+}
+
+/** An item's face: the city, its lines thin; a station's own line in colour and its dot lit, a
+ *  meeting's two lines in colour, a stretch bold on its line. */
+export function metroFace(map: MetroMap | undefined, id: string): MetroScene | undefined {
+	const q = metroQuestion(map, id);
+	if (!q) return;
+	switch (q.kind) {
+		case 'meet':
+			return { lines: q.lines.map((l) => l.slug) };
+		case 'order':
+			return {
+				lines: [q.line.slug],
+				stretch:
+					q.stations.length < q.line.stations.length
+						? { line: q.line.slug, stations: slugs(q.stations) }
+						: undefined
+			};
+		default:
+			return { lines: [q.line.slug], lit: [q.station.slug] };
+	}
+}
+
+/** The track between two stations of a line (by their places along it), as an SVG path. */
+export function stretchTrack(line: Pick<MetroLine, 'd' | 'stations'>, from: string, to: string) {
+	const pts = (line.d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+	const track: [number, number][] = [];
+	for (let i = 0; i + 1 < pts.length; i += 2) track.push([pts[i], pts[i + 1]]);
+	if (track.length < 2) return '';
+	// each station's place along the track, never behind the one before it
+	let seg = 0;
+	const along = line.stations.map((s) => {
+		let best = { seg, t: 0, d: Infinity };
+		for (let i = seg; i + 1 < track.length; i++) {
+			const [ax, ay] = track[i],
+				[bx, by] = track[i + 1];
+			const dx = bx - ax,
+				dy = by - ay,
+				len = dx * dx + dy * dy;
+			const t = len ? Math.max(0, Math.min(1, ((s.x - ax) * dx + (s.y - ay) * dy) / len)) : 0;
+			const d = Math.hypot(ax + dx * t - s.x, ay + dy * t - s.y);
+			if (d < best.d) best = { seg: i, t, d };
+		}
+		seg = best.seg;
+		return best;
+	});
+	const i = line.stations.findIndex((s) => s.slug === from),
+		j = line.stations.findIndex((s) => s.slug === to);
+	if (i < 0 || j < 0) return '';
+	const [a, b] = i <= j ? [along[i], along[j]] : [along[j], along[i]];
+	const at = ({ seg, t }: { seg: number; t: number }) => {
+		const [ax, ay] = track[seg],
+			[bx, by] = track[seg + 1];
+		return [ax + (bx - ax) * t, ay + (by - ay) * t];
+	};
+	const path = [at(a), ...track.slice(a.seg + 1, b.seg + 1), at(b)];
+	const r = (n: number) => Math.round(n * 100) / 100;
+	return path.map(([x, y], k) => `${k ? 'L' : 'M'}${r(x)} ${r(y)}`).join(' ');
 }
 
 /** Required names can move to either side of their visible dot. Other names stay local. */

@@ -3229,6 +3229,43 @@ async function race(browser: Browser, view: View, dir: string) {
 	for (const p of all) await p.page.close();
 }
 
+type MetroDrawing = import('../../src/lib/maps/metro.ts').MetroMap;
+type QuizItems = { items: { id: string; place?: string; name: { uz: string } }[] };
+
+/** A tap on a station's dot until `done` shows: a tap where dots crowd only zooms in first, so
+ *  the dot is measured again after every glide. A race's last answer may end it at once: then
+ *  the podium (or the board) is done too. */
+async function tapStation(p: Player, slug: string, done: string) {
+	for (let attempt = 0; attempt < 6; attempt++) {
+		await sleep(420);
+		const dot = await p.find(`circle.hit[data-slug="${slug}"]`);
+		const rect = await dot.boundingBox();
+		if (!rect) throw new Error(`Station outside the map: ${slug}`);
+		await p.tapAt(rect.x + rect.width / 2, rect.y + rect.height / 2);
+		await sleep(200);
+		if (await p.page.$(`${done}, .podium, .board`)) return;
+	}
+	throw new Error(`Could not tap ${slug} (want ${done})`);
+}
+
+/** A station's line, its place on it and its neighbours there, from the metro's drawing. */
+function metroStop(drawing: MetroDrawing, slug: string) {
+	const line = drawing.lines.find((l) => l.stations.some((s) => s.slug === slug))!;
+	const i = line.stations.findIndex((s) => s.slug === slug);
+	return {
+		line,
+		station: line.stations[i],
+		neighbours: line.stations.filter((_, j) => Math.abs(j - i) === 1)
+	};
+}
+
+/** A station far from the asked one and its neighbours: a line's end, never crowded. */
+function farStation(drawing: MetroDrawing, avoid: string[]) {
+	return ['metro-turkiston', 'metro-beruniy', 'metro-qipchoq', 'metro-buyuk-ipak-yoli'].find(
+		(s) => !avoid.includes(s) && drawing.lines.some((l) => l.stations.some((x) => x.slug === s))
+	)!;
+}
+
 async function metro(browser: Browser, view: View, dir: string) {
 	const p = new Player(view, 'metro', dir);
 	await p.open(browser);
@@ -3374,23 +3411,308 @@ async function metro(browser: Browser, view: View, dir: string) {
 			await p.tap(await p.find('[data-result] a[href^="/learn?"]'));
 			await p.find(card(step));
 		}
+		// open a step's first level in O‘rganish; its items as the server sends them
+		async function open(step: string): Promise<QuizItems> {
+			const response = p.page.waitForResponse(
+				(r) => new URL(r.url()).pathname === `/v1/learn/metro-${step}-toshkent` && r.ok()
+			);
+			await p.tap(await p.find(card(step)));
+			return await (await response).json();
+		}
+		async function asked(i: number, quiz: QuizItems) {
+			const pill = await p.find(`[data-question="${i}"]`);
+			const id = await pill.evaluate((el) => el.getAttribute('data-item')!);
+			await sleep(450);
+			return quiz.items.find((item) => item.id === id)!;
+		}
+		const pillIs = (text: string) =>
+			p.page.waitForFunction(
+				(want: string) => document.querySelector('.pill b')?.textContent === want,
+				{},
+				text
+			);
+		async function result(step: string, misses: boolean) {
+			await p.find('[data-result] .mini svg .metro');
+			if (Boolean(await p.page.$('[data-result] .misses')) !== misses)
+				throw new Error(`${step}: unexpected misses on result`);
+			await shot(`${step}-learn-result`);
+			await p.tap(await p.find('[data-result] a[href^="/learn?"]'));
+			await p.find(card(step));
+		}
+		// Kesishmalar: two lines, tap where they meet; or a meeting station, tap its pair
+		async function meetings() {
+			const quiz = await open('meetings');
+			for (let i = 1; i <= 5; i++) {
+				const item = await asked(i, quiz);
+				let pair: string[];
+				let answer: string;
+				const meet = /^metromeet-([a-z]+)-([a-z]+)$/.exec(item.id);
+				if (meet) {
+					pair = drawing.meetings.find(
+						([a, b]) =>
+							metroStop(drawing, a).line.slug === meet[1] &&
+							metroStop(drawing, b).line.slug === meet[2]
+					)!;
+					answer = pair[i % 2];
+				} else {
+					const a = item.place!;
+					pair = drawing.meetings.find((m) => m.includes(a))!;
+					if (pair[0] !== a) pair = [pair[1], pair[0]];
+					answer = pair[1];
+				}
+				await shot(`meetings-learn-${i}-ask`);
+				await pickStation(answer);
+				if (i === 1) await shot('meetings-learn-1-selected');
+				await button(/^Tasdiqlash$/i);
+				const [a, b] = pair.map((s) => metroStop(drawing, s).station.name.uz);
+				await pillIs(`${a} ↔ ${b}`);
+				for (const s of pair) await p.find(`[data-label="${s}"]`);
+				await p.find('.metro line.lit');
+				await shot(`meetings-learn-${i}-answer`);
+				await button(/^Davom etish$/i);
+			}
+			await result('meetings', false);
+		}
+		// Qo‘shnilar: each tap on a neighbour fills it green; the first question taps a wrong one
+		async function sides() {
+			const quiz = await open('neighbours');
+			for (let i = 1; i <= 6; i++) {
+				const item = await asked(i, quiz);
+				const stop = metroStop(drawing, item.place!);
+				const near = stop.neighbours.map((s) => s.slug);
+				await p.find(`[data-label="${stop.station.slug}"]`);
+				await shot(`neighbours-learn-${i}-ask`);
+				const found = (s: string) => `.metro .found circle.hit[data-slug="${s}"]`;
+				if (i === 1) {
+					if (near.length > 1) {
+						await tapStation(p, near[0], found(near[0]));
+						await p.find(`.tally[data-found="1"]`);
+						await p.find(`[data-label="${near[0]}"]`);
+						await shot('neighbours-learn-1-found');
+					}
+					const wrong = farStation(drawing, [stop.station.slug, ...near]);
+					await tapStation(p, wrong, `.metro .wrong circle.hit[data-slug="${wrong}"]`);
+					for (const s of near.slice(near.length > 1 ? 1 : 0))
+						await p.find(`.metro .correct circle.hit[data-slug="${s}"]`);
+					const name = metroStop(drawing, wrong).station.name.uz;
+					await p.page.waitForFunction(
+						(want: string) => document.querySelector('.caption')?.textContent === want,
+						{},
+						'Bu — ' + name
+					);
+					await sleep(600);
+					await shot('neighbours-wrong-reveal');
+				} else
+					for (const [k, s] of near.entries()) {
+						await tapStation(p, s, found(s));
+						if (i === 2 && !k) await shot('neighbours-learn-2-found');
+					}
+				await pillIs(`${stop.station.name.uz} · ${stop.line.name.uz}`);
+				for (const s of [stop.station.slug, ...near]) await p.find(`[data-label="${s}"]`);
+				await shot(`neighbours-learn-${i}-answer`);
+				await button(/^Davom etish$/i);
+			}
+			await result('neighbours', true);
+		}
+		// Tartib: the first dot is given and named; the names in order from it. The first question
+		// taps one out of order: it shakes, the question goes on and fills, and counts as missed.
+		async function order() {
+			const quiz = await open('order');
+			for (let i = 1; i <= 6; i++) {
+				const item = await asked(i, quiz);
+				const [, slug, from, to] = /^metroorder-([a-z]+)(?:-(\d+)-(\d+))?$/.exec(item.id)!;
+				const line = drawing.lines.find((l) => l.slug === slug)!;
+				const stretch = line.stations
+					.slice(from ? Number(from) - 1 : 0, to ? Number(to) : undefined)
+					.map((s) => s.slug);
+				const chips = await p.page.$$eval('.order button[data-choice]', (bs) => bs.length);
+				if (chips !== stretch.length - 1)
+					throw new Error(`order: ${chips} names under the map, want ${stretch.length - 1}`);
+				await p.find(`[data-label="${stretch[0]}"]`); // the start, given and named
+				const box = await (await p.find('.order')).boundingBox();
+				if (!box || box.y < 0 || box.y + box.height > view.height)
+					throw new Error('order: the names do not fit on the screen');
+				await shot(`order-learn-${i}-ask`);
+				const chip = (s: string) => p.find(`.order button[data-choice="${s}"]`);
+				if (i === 1) {
+					await p.tap(await chip(stretch.at(-1)!));
+					await p.find('.order button.no');
+					await shot('order-wrong-shake');
+					await p.page.waitForFunction(() => !document.querySelector('.order button.no'));
+				}
+				for (const [k, s] of stretch.slice(1).entries()) {
+					await p.tap(await chip(s));
+					await p.find(`.metro .found circle.hit[data-slug="${s}"]`);
+					if (k < stretch.length - 2) await p.find(`[data-label="${s}"]`); // named as it fills
+					if (i === 2 && k === 1) await shot('order-learn-2-two');
+				}
+				await pillIs(item.name.uz);
+				for (const s of stretch) await p.find(`[data-label="${s}"]`);
+				await sleep(400);
+				await shot(i === 1 ? 'order-wrong-reveal' : `order-learn-${i}-answer`);
+				await button(/^Davom etish$/i);
+			}
+			await result('order', true);
+		}
+		await p.find('a.friends[href*="quiz=metro-lines-toshkent"][href*="kind=name"]');
 		await play('lines', 'learn');
 		await play('lines', 'test');
 		for (const size of [10, 20, 50]) {
 			await p.tap(await p.find('.level button:last-child'));
 			await p.find(card('lines', 'learn', size));
 		}
-		for (const to of ['stations', 'names']) {
+		for (const to of ['stations', 'meetings', 'neighbours', 'order', 'names']) {
 			await p.tap(await p.find('.step-title button:last-child'));
 			await p.find(card(to));
+			await p.find(`a.friends[href*="quiz=metro-${to}-toshkent"]`);
 			await shot(`${to}-card`);
-			await play(to, 'learn');
+			if (to === 'meetings') await meetings();
+			else if (to === 'neighbours') await sides();
+			else if (to === 'order') await order();
+			else await play(to, 'learn');
 		}
 		await p.go('/learn?at=toshkent&quiz=metro-names-toshkent&size=10');
 		await p.find(card('names', 'learn', 10));
 		await shot('shared-level');
 	} finally {
 		await p.page.browserContext().close();
+	}
+}
+
+// Two friends race at Qo‘shnilar: the host opens its "Do‘stlar bilan", the friend comes by the
+// room's link, both answer five; the host all right, the friend misses the second. The podium,
+// then that question's review: the right neighbours green, the friend's wrong tap red.
+async function metroRace(browser: Browser, view: View, dir: string) {
+	const J = 'metro-race';
+	const host = new Player(view, 'host', dir);
+	const friend = new Player(view, 'friend', dir);
+	const both = [host, friend];
+	for (const p of both) {
+		await p.open(browser, { sg_coach_done: '1' });
+		// a race needs no Yandex
+		await p.page.setRequestInterception(true);
+		p.page.on('request', (r) => {
+			if (/(^|\.)(yandex|yastatic|yandexcloud)\./i.test(new URL(r.url()).hostname))
+				return r.abort();
+			return r.continue();
+		});
+	}
+	const api = (p: Player, path: string) =>
+		p.page.evaluate(async (path: string) => {
+			const r = await fetch(`${location.protocol}//${location.hostname}:8131${path}`, {
+				credentials: 'include'
+			});
+			return r.json();
+		}, path);
+	type Run = { player: string; rights: number; done: boolean };
+	type State = { you: string; race?: { id: string; questions: string[]; runs: Run[] } };
+	const state = (p: Player, code: string) => api(p, `/v1/rooms/${code}`) as Promise<State>;
+	try {
+		// 1. the host: the metro card's Qo‘shnilar → "Do‘stlar bilan"
+		host.begin();
+		const response = host.page.waitForResponse(
+			(r) => new URL(r.url()).pathname === '/v1/places/toshkent/metro' && r.ok()
+		);
+		await host.go('/learn?at=toshkent&quiz=metro-neighbours-toshkent&size=5');
+		const drawing: MetroDrawing = await (await response).json();
+		await host.find('a[href*="/learn/metro-neighbours-toshkent?mode=learn"]');
+		await sleep(600);
+		await host.shot(J, 'card', 'Qo‘shnilar on the metro card, "Do‘stlar bilan" beside it');
+		await host.tap(await host.find('a.friends[href*="quiz=metro-neighbours-toshkent"]'));
+		await host.page.waitForFunction(() => location.pathname.startsWith('/room/'), {
+			timeout: 20000
+		});
+		await host.find('.quiz-card');
+		await host.find('.quiz-map svg .metro path');
+		if (await host.has('.quiz-card .segmented'))
+			problems.push(`${view.name} ${J}: the metro's card offers find or name`);
+		await sleep(1200);
+		await host.shot(J, 'lobby', 'the room on Qo‘shnilar: the metro map, 5 ta savol');
+		const code = new URL(host.page.url()).pathname.split('/room/')[1];
+
+		// 2. the friend by the room's link
+		friend.begin();
+		await friend.go('/room/' + code);
+		await friend.find('.quiz-facts');
+		await sleep(1500);
+		const facts = await friend.page.$eval('.quiz-facts', (el) => (el as HTMLElement).innerText);
+		if (!/Qo‘shnilar/.test(facts) || !/5 ta savol/.test(facts))
+			problems.push(`${view.name} ${J}: the friend's line says "${facts}"`);
+		await friend.shot(J, 'lobby-friend', 'the friend sees the race as one quiet line');
+
+		// 3. Boshlash, and the race
+		await host.tap(await host.findText(/^Boshlash$/i));
+		await friend.find('.count .beat', 10000);
+		await friend.shot(J, 'countdown', 'the 3, 2, 1 over the metro');
+		async function run(p: Player, missAt = 0) {
+			await p.page.waitForSelector('[data-question="1"][data-item]', { timeout: 20000 });
+			for (let n = 1; n <= 5; n++) {
+				const pill = await p.find(`[data-question="${n}"][data-item]`, 20000);
+				checkAddress(
+					p,
+					J,
+					`/room/${code}?mode=race&quiz=metro-neighbours-toshkent&kind=find#round-${n}`
+				);
+				const id = await pill.evaluate((el) => el.getAttribute('data-item')!);
+				const stop = metroStop(drawing, 'metro-' + id.slice('metroside-'.length));
+				const near = stop.neighbours.map((s) => s.slug);
+				if (n === missAt) {
+					const wrong = farStation(drawing, [stop.station.slug, ...near]);
+					await tapStation(p, wrong, `.metro .wrong circle.hit[data-slug="${wrong}"]`);
+					await p.shot(J, 'race-miss', 'a wrong tap in the race: red, the neighbours blink');
+				} else
+					for (const s of near)
+						await tapStation(p, s, `.metro .found circle.hit[data-slug="${s}"]`);
+				if (p === host && n === 1)
+					await p.shot(J, 'race-answer', 'a right answer, the others below');
+			}
+		}
+		await Promise.all([run(host), run(friend, 2)]);
+
+		// 4. the podium
+		for (const p of both) await p.find('.podium', 40000);
+		await sleep(3000);
+		await host.shot(J, 'podium-host', 'the podium: the host first, 5 of 5');
+		await friend.shot(J, 'podium-friend');
+		const end = await state(host, code);
+		const ids = { host: (await state(host, code)).you, friend: (await state(friend, code)).you };
+		const rights = Object.fromEntries(end.race!.runs.map((r) => [r.player, r.rights]));
+		if (rights[ids.host] !== 5 || rights[ids.friend] !== 4)
+			problems.push(
+				`${view.name} ${J}: rights host ${rights[ids.host]}, friend ${rights[ids.friend]}; want 5, 4`
+			);
+
+		// 5. the review on the friend's phone: the second question, with its map
+		await friend.page.waitForSelector('.review .q', { timeout: 20000 });
+		await friend.page.$eval('.review', (el) => el.scrollIntoView());
+		await sleep(800);
+		const marks = await friend.page.$$eval('.review .q .marks', (els) =>
+			els.map((e) => [...e.querySelectorAll('i')].map((i) => i.textContent).join(''))
+		);
+		if (marks.length !== 5 || marks.filter((m) => m.includes('✗')).length !== 1)
+			problems.push(`${view.name} ${J}: the review's marks ${JSON.stringify(marks)}`);
+		await friend.shot(J, 'review-list', 'Savollar: every row its station’s face, one ✗');
+		const second = end.race!.questions[1];
+		const stop = metroStop(drawing, 'metro-' + second.slice('metroside-'.length));
+		await friend.tap(await friend.find('.review .q:nth-child(2) .head'));
+		await friend.find('.review .q.open .map svg .metro', 15000);
+		for (const s of stop.neighbours)
+			await friend.find(`.review .q.open .metro .found circle.hit[data-slug="${s.slug}"]`);
+		await friend.find('.review .q.open .metro .wrong');
+		const line = await friend.page.$eval('.review .q.open .misses li', (e) =>
+			(e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()
+		);
+		if (!/→\s*\S/.test(line)) problems.push(`${view.name} ${J}: the miss reads "${line}"`);
+		await sleep(1200);
+		await friend.page.$eval('.review .q.open', (el) => el.scrollIntoView());
+		await sleep(400);
+		await friend.shot(J, 'review-open', 'the missed question: its neighbours green, the tap red');
+	} catch (e) {
+		// where each phone was when it stopped
+		for (const p of both) await p.shot(J, 'stopped').catch(() => {});
+		throw e;
+	} finally {
+		for (const p of both) await p.page.browserContext().close();
 	}
 }
 
@@ -3411,6 +3733,7 @@ const JOURNEYS = {
 	mavzes,
 	world,
 	metro,
+	'metro-race': metroRace,
 	race
 } as const;
 

@@ -15,6 +15,7 @@
 	import { CITY, quizParts, cadastreTopic, loadArea, type Area } from '#lib/maps/area.js';
 	import {
 		isMetroTopic,
+		metroKind,
 		metroMap,
 		metroTopics,
 		openingStep,
@@ -219,10 +220,12 @@
 	const bus = $derived(quiz?.card.topic === 'buses');
 	const url = (mode: string) =>
 		`/learn/${quiz?.card.id}?mode=${mode}${metro ? '' : '&kind=' + (bus ? 'name' : kind)}&size=${size}`;
-	// "Do‘stlar bilan" (P1111 3.6): the Do‘stlar tab opens the room on this quiz, as it is set here
-	const friends = $derived(
-		`/friends?quiz=${quiz?.card.id}&size=${size}&kind=${bus ? 'name' : kind}`
+	// "Do‘stlar bilan" (P1111 3.6): the Do‘stlar tab opens the room on this quiz, as it is set here;
+	// a bus and each metro step are asked one way
+	const friendsKind = $derived(
+		quiz && isMetroTopic(quiz.card.topic) ? metroKind(quiz.card.topic) : bus ? 'name' : kind
 	);
+	const friends = $derived(`/friends?quiz=${quiz?.card.id}&size=${size}&kind=${friendsKind}`);
 </script>
 
 <svelte:head><title>{t('tabLearn')} · GeoShafaq</title></svelte:head>
@@ -358,14 +361,14 @@
 							value={quiz.card.known}
 							max={quiz.card.count}
 						></progress>
-						{#if !metro}<a class="friends" href={friends}>
-								<svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
-									<circle cx="9" cy="8" r="3.5" />
-									<path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5" />
-									<path d="M16 5.5a3 3 0 0 1 0 6M17 14.5c2.4 0 4.1 1.5 4.6 4" />
-								</svg>
-								{t('quizWithFriends')}
-							</a>{/if}
+						<a class="friends" href={friends}>
+							<svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
+								<circle cx="9" cy="8" r="3.5" />
+								<path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5" />
+								<path d="M16 5.5a3 3 0 0 1 0 6M17 14.5c2.4 0 4.1 1.5 4.6 4" />
+							</svg>
+							{t('quizWithFriends')}
+						</a>
 					</div>
 					<div class="level" role="group" aria-label={t('quizLevel')}>
 						<button

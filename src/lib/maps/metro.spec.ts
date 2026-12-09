@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { nearestStations, openingStep, stationInfo, stationLabel, type MetroMap } from './metro';
+import {
+	lineShort,
+	metroClock,
+	metroFace,
+	metroItem,
+	metroJudge,
+	metroKind,
+	metroPickNames,
+	metroQuestion,
+	metroRight,
+	metroTarget,
+	metroTopics,
+	nearestStations,
+	openingStep,
+	questionScene,
+	reviewScene,
+	stationInfo,
+	stationLabel,
+	stretchTrack,
+	type MetroMap
+} from './metro';
 import { visibleNames, type Rect } from './names';
 
 const name = { uz: 'A', ru: 'А', en: 'A' };
@@ -92,5 +112,203 @@ describe('metro stations', () => {
 		const last = { ...passed };
 		expect(openingStep([passed, passed, last])).toBe(last);
 		expect(openingStep([])).toBeUndefined();
+	});
+});
+
+// Three lines: a-b-c-d-e-f (red), g-h-i (blue), j-k (green); b meets h, f meets j.
+const at = (slug: string, x: number, y: number) => ({ slug: `metro-${slug}`, name, x, y });
+const net: MetroMap = {
+	slug: 'toshkent',
+	width: 100,
+	height: 100,
+	meetings: [
+		['metro-b', 'metro-h'],
+		['metro-f', 'metro-j']
+	],
+	lines: [
+		{
+			...track,
+			slug: 'chilonzor',
+			d: 'M0 0 L50 0',
+			stations: [
+				at('a', 0, 0),
+				at('b', 10, 0),
+				at('c', 20, 0),
+				at('d', 30, 0),
+				at('e', 40, 0),
+				at('f', 50, 0)
+			]
+		},
+		{
+			...track,
+			slug: 'ozbekiston',
+			d: 'M10 -10 L10 10',
+			stations: [at('g', 10, -10), at('h', 10, 1), at('i', 10, 10)]
+		},
+		{ ...track, slug: 'halqa', d: 'M50 1 L60 1', stations: [at('j', 50, 1), at('k', 60, 1)] }
+	]
+};
+
+describe('the metro steps', () => {
+	it('come six, in the contract’s order, each asked one way with its own clock', () => {
+		expect([...metroTopics]).toEqual([
+			'metro-lines',
+			'metro-stations',
+			'metro-meetings',
+			'metro-neighbours',
+			'metro-order',
+			'metro-names'
+		]);
+		expect(metroTopics.map(metroKind)).toEqual(['name', 'find', 'find', 'find', 'name', 'name']);
+		expect(metroTopics.map(metroClock)).toEqual([10000, 15000, 15000, 20000, 60000, 10000]);
+	});
+	it('reads every item id as the server writes it', () => {
+		expect(metroTarget(metroQuestion(net, 'metroline-c')!)).toBe('chilonzor');
+		expect(metroTarget(metroQuestion(net, 'metro-c')!)).toBe('metro-c');
+		expect(metroTarget(metroQuestion(net, 'metroname-c')!)).toBe('metro-c');
+		expect(metroTarget(metroQuestion(net, 'metromeet-chilonzor-ozbekiston')!)).toBe(
+			'metro-b|metro-h'
+		);
+		expect(metroTarget(metroQuestion(net, 'metromeet-ozbekiston-chilonzor')!)).toBe(
+			'metro-h|metro-b'
+		);
+		expect(metroTarget(metroQuestion(net, 'metropair-b')!)).toBe('metro-h');
+		expect(metroTarget(metroQuestion(net, 'metropair-j')!)).toBe('metro-f');
+		expect(metroTarget(metroQuestion(net, 'metroside-c')!)).toBe('metro-b+metro-d');
+		expect(metroTarget(metroQuestion(net, 'metroside-a')!)).toBe('metro-b');
+		expect(metroTarget(metroQuestion(net, 'metroorder-chilonzor-2-5')!)).toBe(
+			'metro-b>metro-c>metro-d>metro-e'
+		);
+		expect(metroTarget(metroQuestion(net, 'metroorder-ozbekiston')!)).toBe(
+			'metro-g>metro-h>metro-i'
+		);
+		for (const bad of [
+			'metro-zz',
+			'metropair-c',
+			'metromeet-chilonzor-yunusobod',
+			'metroorder-chilonzor-5-9',
+			'bus-131'
+		])
+			expect(metroQuestion(net, bad)).toBeUndefined();
+	});
+	it('judges a pick as the server does', () => {
+		const right = (id: string, pick: string) => metroRight(id, pick, net);
+		// one tap
+		expect(right('metroline-c', 'chilonzor')).toBe(true);
+		expect(right('metroline-c', 'metro-c')).toBe(false);
+		expect(right('metro-c', 'metro-c')).toBe(true);
+		expect(right('metroname-c', 'metro-d')).toBe(false);
+		expect(right('metro-c', '')).toBe(false);
+		// a meeting: either station; its pair: only the other one
+		expect(right('metromeet-chilonzor-ozbekiston', 'metro-b')).toBe(true);
+		expect(right('metromeet-chilonzor-ozbekiston', 'metro-h')).toBe(true);
+		expect(right('metromeet-chilonzor-ozbekiston', 'metro-c')).toBe(false);
+		expect(right('metromeet-chilonzor-ozbekiston', 'metro-b|metro-h')).toBe(false);
+		expect(right('metropair-b', 'metro-h')).toBe(true);
+		expect(right('metropair-b', 'metro-b')).toBe(false);
+		// neighbours: the same set, any order, no repeats; a wrong last tap ends it
+		expect(right('metroside-c', 'metro-b+metro-d')).toBe(true);
+		expect(right('metroside-c', 'metro-d+metro-b')).toBe(true);
+		expect(right('metroside-c', 'metro-b+metro-x')).toBe(false);
+		expect(right('metroside-c', 'metro-b')).toBe(false);
+		expect(right('metroside-c', 'metro-b+metro-b')).toBe(false);
+		expect(right('metroside-c', 'metro-b+metro-d+metro-e')).toBe(false);
+		expect(right('metroside-a', 'metro-b')).toBe(true);
+		expect(right('metroside-a', 'metro-b+metro-b')).toBe(false);
+		// a stretch: in order from either end, whole
+		const order = 'metroorder-chilonzor-2-5';
+		expect(right(order, 'metro-b>metro-c>metro-d>metro-e')).toBe(true);
+		expect(right(order, 'metro-e>metro-d>metro-c>metro-b')).toBe(true);
+		expect(right(order, 'metro-b>metro-c')).toBe(false);
+		expect(right(order, 'metro-b>metro-d>metro-c>metro-e')).toBe(false);
+		expect(right(order, 'metro-b>metro-c>metro-d>metro-d')).toBe(false);
+		expect(right(order, 'metro-c>metro-d>metro-e>metro-b')).toBe(false);
+		expect(right(order, 'metro-b+metro-c+metro-d+metro-e')).toBe(false);
+		expect(metroJudge('', '')).toBe(false);
+	});
+	it('names a shared race’s items as the server does', () => {
+		const full = { uz: 'U', ru: 'R', en: 'E' };
+		const named: MetroMap = {
+			...net,
+			lines: net.lines.map((l, i) => ({
+				...l,
+				name: { uz: `L${i} yo‘li`, ru: `Л${i} линия`, en: `L${i} line` },
+				stations: l.stations.map((s) => ({ ...s, name: { ...full, uz: s.slug.slice(6) } }))
+			}))
+		};
+		expect(metroItem(named, 'metro-c')).toEqual({ id: 'metro-c', name: { ...full, uz: 'c' } });
+		expect(metroItem(named, 'metroside-c')?.place).toBe('metro-c');
+		expect(metroItem(named, 'metropair-b')?.place).toBe('metro-b');
+		expect(metroItem(named, 'metromeet-chilonzor-ozbekiston')?.name).toEqual({
+			uz: 'L0 yo‘li ↔ L1 yo‘li',
+			ru: 'Л0 линия ↔ Л1 линия',
+			en: 'L0 line ↔ L1 line'
+		});
+		expect(metroItem(named, 'metroorder-chilonzor-2-5')?.name.uz).toBe('L0 yo‘li: b – e');
+		expect(metroItem(named, 'metroorder-halqa')?.name.uz).toBe('L2 yo‘li');
+		expect(lineShort(named.lines[0])).toEqual({ uz: 'L0', ru: 'Л0', en: 'L0' });
+		expect(metroPickNames(named, 'metro-b>metro-x').taps.map((n) => n?.uz)).toEqual([
+			'b',
+			undefined
+		]);
+		expect(metroPickNames(named, 'halqa').taps[0]).toEqual(named.lines[2].name);
+	});
+	it('draws the steps: a neighbour found green, a miss red, the rest blinking', () => {
+		const side = metroQuestion(net, 'metroside-c');
+		if (side?.kind !== 'side') throw new Error('side');
+		expect(questionScene(net, side, { phase: 'ask', taps: ['metro-b'] })).toMatchObject({
+			lit: ['metro-c'],
+			found: ['metro-b'],
+			named: ['metro-c', 'metro-b']
+		});
+		expect(
+			questionScene(net, side, { phase: 'wrong', taps: ['metro-b'], miss: 'metro-g' })
+		).toMatchObject({
+			found: ['metro-b'],
+			blink: ['metro-d'],
+			wrong: ['metro-g'],
+			named: ['metro-c', 'metro-b', 'metro-d'],
+			frame: ['metro-c', 'metro-a', 'metro-b', 'metro-d', 'metro-e', 'metro-g']
+		});
+		const order = metroQuestion(net, 'metroorder-chilonzor-2-5');
+		if (order?.kind !== 'order') throw new Error('order');
+		expect(
+			questionScene(net, order, { phase: 'wrong', taps: ['metro-e'], miss: 'metro-b' })
+		).toMatchObject({
+			stretch: { line: 'chilonzor', stations: ['metro-b', 'metro-c', 'metro-d', 'metro-e'] },
+			found: ['metro-e'],
+			blink: ['metro-c', 'metro-d'],
+			wrong: ['metro-b']
+		});
+		const meet = metroQuestion(net, 'metromeet-chilonzor-ozbekiston');
+		if (meet?.kind !== 'meet') throw new Error('meet');
+		expect(questionScene(net, meet, { phase: 'right', taps: [] })).toMatchObject({
+			lines: ['chilonzor', 'ozbekiston'],
+			found: ['metro-b', 'metro-h'],
+			bars: ['metro-b', 'metro-h']
+		});
+		// the review: the right answer and each racer's last wrong tap
+		expect(reviewScene(net, 'metroside-c', ['metro-b+metro-g', ''])).toMatchObject({
+			found: ['metro-b', 'metro-d'],
+			wrong: ['metro-g']
+		});
+		expect(reviewScene(net, 'metroline-c', ['ozbekiston'])).toMatchObject({
+			lines: ['chilonzor'],
+			lit: ['metro-c'],
+			wrong: []
+		});
+		expect(metroFace(net, 'metromeet-chilonzor-ozbekiston')).toEqual({
+			lines: ['chilonzor', 'ozbekiston']
+		});
+		expect(metroFace(net, 'metroorder-chilonzor-2-5')?.stretch?.stations).toHaveLength(4);
+	});
+	it('cuts a stretch of the track between two stations', () => {
+		const line = {
+			d: 'M0 0 L10 0 L10 10 L20 10',
+			stations: [at('a', 0, 0), at('b', 5, 0.5), at('c', 10, 5), at('d', 15, 10)]
+		};
+		expect(stretchTrack(line, 'metro-b', 'metro-d')).toBe('M5 0 L10 0 L10 10 L15 10');
+		expect(stretchTrack(line, 'metro-d', 'metro-b')).toBe('M5 0 L10 0 L10 10 L15 10');
+		expect(stretchTrack(line, 'metro-a', 'metro-c')).toBe('M0 0 L10 0 L10 5');
 	});
 });

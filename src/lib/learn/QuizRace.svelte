@@ -14,6 +14,7 @@
 	import { showToast } from '#lib/toast.svelte.js';
 	import Atlas from '#lib/maps/Atlas.svelte';
 	import { loadArea, quizParts } from '#lib/maps/area.js';
+	import { isMetroTopic, metroKind } from '#lib/maps/metro.js';
 	import type { QuizData } from './load.js';
 	import MahallaCredit from '#lib/maps/MahallaCredit.svelte'; // KADASTR: race map attribution.
 	import { raceClock } from './race-clock.js';
@@ -198,8 +199,13 @@
 			quiz={data.quiz}
 			base={data.base}
 			buses={data.buses}
+			metro={data.metro}
 			mode="test"
-			kind={data.buses ? 'name' : (st?.quiz?.kind ?? 'find')}
+			kind={isMetroTopic(data.quiz.card.topic)
+				? metroKind(data.quiz.card.topic)
+				: data.buses
+					? 'name'
+					: (st?.quiz?.kind ?? 'find')}
 			size={questions.length}
 			race={{
 				questions,
@@ -220,6 +226,7 @@
 				<Atlas
 					area={data.base}
 					{parts}
+					metro={data.metro}
 					names={!!data.buses}
 					foot={boardHeight ? boardHeight + 24 : 24}
 				/>

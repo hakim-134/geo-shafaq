@@ -4,7 +4,7 @@
 	import { t, tx } from '#lib/i18n/index.svelte.js';
 	import { fitWords } from '#lib/fit.js';
 	import { fmtClock } from '#lib/format.js';
-	import { unlockAudio, sfx5k, sfxFanfare, sfxLearned } from '#lib/sfx.svelte.js';
+	import { unlockAudio, sfx5k, sfxFanfare, sfxLearned, sfxTick } from '#lib/sfx.svelte.js';
 	import { showToast } from '#lib/toast.svelte.js';
 	import PlaceInParent, { placeFace } from '#lib/maps/PlaceInParent.svelte';
 	import {
@@ -30,7 +30,18 @@
 	import { saveAnswer } from './save.js';
 	import MahallaCredit from '#lib/maps/MahallaCredit.svelte'; // KADASTR: result attribution.
 	import Atlas from '#lib/maps/Atlas.svelte';
-	import { nearestStations, stationInfo, type MetroMap } from '#lib/maps/metro.js';
+	import {
+		isMetroTopic,
+		lineShort,
+		metroClock,
+		metroFace,
+		metroQuestion,
+		metroRight,
+		nearestStations,
+		questionScene,
+		stationInfo,
+		type MetroMap
+	} from '#lib/maps/metro.js';
 	import { busColumns, type BusMap } from '#lib/maps/buses.js';
 
 	let {
@@ -83,7 +94,11 @@
 	const capitals = $derived(quiz.card.topic === 'capitals');
 	const byRoute = $derived(Object.fromEntries((buses?.routes ?? []).map((r) => [r.slug, r])));
 	let headHeight = $state(0); // KADASTR: allow for a wrapped hint and the source below it.
-	const limit = $derived((kind === 'name' ? 10 : two ? 25 : 15) * 1000);
+	const limit = $derived(
+		isMetroTopic(quiz.card.topic)
+			? metroClock(quiz.card.topic)
+			: (kind === 'name' ? 10 : two ? 25 : 15) * 1000
+	);
 	// back to the card as it was set: its place, quiz, find or name, and level
 	const back = $derived(
 		`/learn?at=${encodeURIComponent(base.slug)}&quiz=${quiz.card.id}` +
@@ -112,12 +127,18 @@
 	let selected = $state(''),
 		timedOut = $state(false),
 		choices = $state<string[]>([]);
+	// the metro's questions of several taps (Qo‘shnilar, Tartib): the right taps so far; the
+	// wrong tap that ended a metro question; Tartib's wrong name while it shakes
+	let taps = $state.raw<string[]>([]),
+		miss = $state(''),
+		shake = $state('');
 	let question = $state(0),
 		count = $state(0),
 		remaining = $state(0),
 		started = 0;
 	let returned = $state.raw<Schemas['QuizCard']>();
 	let timer: ReturnType<typeof setTimeout>,
+		shakeTimer: ReturnType<typeof setTimeout>,
 		clock: ReturnType<typeof setInterval>,
 		live = true;
 	// Includes answers from before a reload and stays on the question through its verdict.
@@ -141,7 +162,15 @@
 	const correction = $derived(phase === 'partMiss' || phase === 'wrong');
 	// a bus: the asked line; after the answer, right or wrong, its stops and "Davom etish"
 	const route = $derived(item && byRoute[item.id]);
-	const station = $derived(stationInfo(metro, target));
+	// the metro: steps 1, 2 and 6 ask about one station; 3, 4 and 5 draw their own scene
+	const metroAsk = $derived(metro && item ? metroQuestion(metro, item.id) : undefined);
+	const multi = $derived(metroAsk?.kind === 'station' ? undefined : metroAsk);
+	const side = $derived(multi?.kind === 'side' ? multi : undefined);
+	const order = $derived(multi?.kind === 'order' ? multi : undefined);
+	const station = $derived(multi ? undefined : stationInfo(metro, target));
+	const byStation = $derived(
+		Object.fromEntries((metro?.lines ?? []).flatMap((l) => l.stations.map((s) => [s.slug, s])))
+	);
 	const byLine = $derived(
 		Object.fromEntries((metro?.lines ?? []).map((line) => [line.slug, line]))
 	);
@@ -173,8 +202,42 @@
 	const knownStations = $derived(
 		metro ? items.filter((i) => i.known).map((i) => i.place ?? i.id) : []
 	);
-	const placeName = (slug: string) => tx(area.names[slug] ?? byPlace[slug]?.name);
+	const placeName = (slug: string) =>
+		tx(area.names[slug] ?? byPlace[slug]?.name ?? byStation[slug]?.name);
+	const scene = $derived(
+		metro && multi && phase !== 'loading'
+			? questionScene(metro, multi, {
+					phase: phase === 'right' ? 'right' : phase === 'wrong' && !shake ? 'wrong' : 'ask',
+					picked: selected,
+					taps,
+					miss
+				})
+			: undefined
+	);
 	const prompt = $derived.by(() => {
+		if (multi) {
+			switch (multi.kind) {
+				case 'meet':
+					return answered
+						? `${tx(multi.pair[0].name)} ↔ ${tx(multi.pair[1].name)}`
+						: t('metroMeetQuestion', {
+								a: tx(lineShort(multi.lines[0])),
+								b: tx(lineShort(multi.lines[1]))
+							});
+				case 'pair':
+					return answered
+						? `${tx(multi.station.name)} ↔ ${tx(multi.pair.name)}`
+						: t('metroPairQuestion', { name: tx(multi.station.name) });
+				case 'side':
+					return answered
+						? `${tx(multi.station.name)} · ${tx(multi.line.name)}`
+						: t('metroSideQuestion', { name: tx(multi.station.name) });
+				case 'order':
+					return answered
+						? tx(item?.name)
+						: t('metroOrderQuestion', { name: tx(multi.stations[0].name) });
+			}
+		}
 		if (station) {
 			const name = tx(station.station.name);
 			if (answered) return `${name} · ${tx(station.line.name)}`;
@@ -198,8 +261,8 @@
 	const caption = $derived(
 		correction && timedOut
 			? t('timeUp')
-			: correction && selected && (kind === 'find' || isWorldArea(base.slug))
-				? t('quizThat', { name: placeName(selected) })
+			: correction && (miss || selected) && (kind === 'find' || isWorldArea(base.slug))
+				? t('quizThat', { name: placeName(miss || selected) })
 				: ''
 	);
 
@@ -209,12 +272,17 @@
 	onDestroy(() => {
 		live = false;
 		clearTimeout(timer);
+		clearTimeout(shakeTimer);
 		clearInterval(clock);
 	});
 	async function next() {
 		clearTimeout(timer);
+		clearTimeout(shakeTimer);
 		clearInterval(clock);
 		selected = '';
+		taps = [];
+		miss = '';
+		shake = '';
 		timedOut = false;
 		missedPart = false;
 		if (!session.queue.length && race) {
@@ -247,7 +315,14 @@
 			count = (mode === 'test' ? session.attempts : session.rights) + 1;
 			const n = choiceCount(session.attempts, levelSize);
 			const slug = asked.place ?? asked.id;
+			const metroAsked = metroQuestion(metro, asked.id);
 			if (kind === 'find') choices = [];
+			else if (metroAsked?.kind === 'order') {
+				// the first dot is given and named: it says where the line starts
+				const line = metroAsked.stations.map((s) => s.slug);
+				taps = [line[0]];
+				choices = scrambled(line.slice(1));
+			}
 			else if (metro && askLine) choices = metro.lines.map((line) => line.slug);
 			else if (metro) choices = shuffled(nearestStations(metro, slug, n));
 			else {
@@ -302,9 +377,61 @@
 				return;
 			}
 		}
-		finish(slug === solution);
+		if (metro && item) {
+			const right = metroRight(item.id, slug, metro);
+			if (!right) miss = slug;
+			finish(right);
+		} else finish(slug === solution);
 	}
-	function finish(stepRight: boolean) {
+	// Tartib's names, shuffled: never already in order, either way round
+	function scrambled(line: string[]) {
+		const back = [...line].reverse().join();
+		let out = shuffled(line);
+		for (let i = 0; i < 8 && (out.join() === line.join() || out.join() === back); i++)
+			out = shuffled(line);
+		return out;
+	}
+	// A question of several taps answers with each tap: a right one is kept, the first wrong one
+	// ends it, and when all are in it is right. One pick for the race when it ends. Tartib while
+	// learning goes on after a wrong name (it shakes, the question counts as missed), so the
+	// line always fills.
+	function multiTap(slug: string, expected: string[], joiner: string, total: number) {
+		if (phase !== 'ask' || !item || !metro) return;
+		unlockAudio();
+		checkClock();
+		if (phase !== 'ask') return;
+		const pick = [...taps, slug].join(joiner);
+		if (!expected.includes(slug)) {
+			miss = slug;
+			if (order && mode === 'learn') {
+				missedPart = true;
+				return;
+			}
+			finish(false, pick);
+			return;
+		}
+		taps = [...taps, slug];
+		if (taps.length === total) finish(metroRight(item.id, pick, metro), pick);
+		else sfxTick(taps.length / total);
+	}
+	// Qo‘shnilar: a tap on a dot; the asked station itself or one already found does nothing
+	function tapSide(slug: string) {
+		if (!side || slug === side.station.slug || taps.includes(slug)) return;
+		const all = side.neighbours.map((s) => s.slug);
+		multiTap(slug, all, '+', all.length);
+	}
+	// Tartib: a name under the map; the first one an end of the stretch, then each next one
+	function tapOrder(slug: string) {
+		if (!order || taps.includes(slug)) return;
+		const line = order.stations.map((s) => s.slug);
+		const along = taps[0] === line.at(-1) ? [...line].reverse() : line;
+		multiTap(slug, taps.length ? [along[taps.length]] : [line[0], line.at(-1)!], '>', line.length);
+		if (miss === slug) {
+			shake = slug;
+			shakeTimer = setTimeout(() => (shake = ''), 600);
+		}
+	}
+	function finish(stepRight: boolean, pick = selected) {
 		if (!item || phase !== 'ask') return;
 		clearInterval(clock);
 		const right = stepRight && !missedPart;
@@ -317,7 +444,7 @@
 		if (right) won = [...won, item.id];
 		else if (!metro && !buses && !race) void placeFace(item.place ?? item.id).catch(() => {}); // its face on the end card, ready in time
 		const last = !session.queue.length;
-		race?.onanswer(session.attempts, timedOut ? '' : selected, right);
+		race?.onanswer(session.attempts, timedOut ? '' : pick, right);
 		const test =
 			last && mode === 'test' && !race
 				? { size: levelSize, rights: session.rights, ms: session.ms }
@@ -417,7 +544,7 @@
 									place={metro ? undefined : (missed.place ?? id)}
 									parent={metro ? base.slug : undefined}
 									{metro}
-									station={missed.place ?? id}
+									metroScene={metroFace(metro, id)}
 									on="panel"
 									trim={!isWorldArea(base.slug)}
 								/></span
@@ -440,8 +567,9 @@
 			{area}
 			{parts}
 			{metro}
-			metroActive={answered || kind === 'name' ? target : selected}
-			metroReveal={!!metro && answered}
+			metroScene={scene}
+			metroActive={scene ? '' : answered || kind === 'name' ? target : selected}
+			metroReveal={!scene && !!metro && answered}
 			greyMetro={askLine && phase === 'ask'}
 			knownStations={phase === 'cheer'
 				? knownStations
@@ -450,11 +578,11 @@
 					: []}
 			colors={phase === 'cheer' ? shades(items, two) : gold}
 			asked={kind === 'name' && phase === 'ask' ? target : ''}
-			onanswer={kind === 'find' && phase === 'ask' ? submit : undefined}
-			onpick={kind === 'find' && phase === 'ask' ? pick : undefined}
+			onanswer={kind === 'find' && phase === 'ask' && !side ? submit : undefined}
+			onpick={kind === 'find' && phase === 'ask' ? (side ? tapSide : pick) : undefined}
 			selected={kind === 'find' && phase === 'ask' ? selected : ''}
 			focusCorrection={kind === 'find'}
-			wrong={correction ? selected : ''}
+			wrong={correction ? miss || selected : ''}
 			correct={correction ? target : ''}
 			right={phase === 'right' && !gold[target] ? target : ''}
 			caption={metro && (kind !== 'find' || timedOut) ? '' : caption}
@@ -492,6 +620,7 @@
 		<div class="head" bind:clientHeight={headHeight}>
 			{#if playing && item}<div
 					class="cap pill"
+					class:wrap={!!metro}
 					class:verdict={!!metro && answered}
 					data-item={item.id}
 					data-part={item.part}
@@ -513,6 +642,9 @@
 					<!-- KADASTR: the name linking a mahalla and its mavze is part of the learning question. -->
 					{#if metro && answered}
 						{#if timedOut}<small>{t('timeUp')}</small>{/if}
+					{:else if side}<small class="d tally" data-found={taps.length}
+							>{taps.length}/{side.neighbours.length}</small
+						>
 					{:else if two && kind === 'find'}<small>{t(stepHint)}</small>
 					{:else if kind === 'find' && (flags || capitals)}<small
 							>{t(flags ? 'findFlag' : 'findCapital')}</small
@@ -533,7 +665,19 @@
 			{#if mode === 'test'}<span class="cap score">✓ {session.rights}</span>{/if}
 			<span class="cap count">{count} / {levelSize}</span>
 			<div class="controls" bind:clientHeight={controlsHeight} class:naming={kind === 'name'}>
-				{#if kind === 'name'}<div
+				{#if order}{#if phase === 'ask' || shake}<div class="order">
+							{#each choices as id (id)}
+								<button
+									class="btn"
+									class:placed={taps.includes(id)}
+									class:no={shake === id}
+									data-choice={id}
+									disabled={phase !== 'ask'}
+									onclick={() => tapOrder(id)}>{placeName(id)}</button
+								>
+							{/each}
+						</div>{/if}
+				{:else if kind === 'name'}<div
 						class="choices"
 						class:numbers={!!buses}
 						class:metro-choices={!!metro}
@@ -569,7 +713,7 @@
 						class="btn btn-primary"
 						onclick={() => submit(selected)}>{t('quizConfirm')}</button
 					>{/if}
-				{#if (answered && !race) || (!buses && mode === 'learn' && correction)}<button
+				{#if ((answered && !race) || (!buses && mode === 'learn' && correction)) && !shake}<button
 						class="btn btn-primary"
 						onclick={() => (partStep ? enterPart() : next())}>{t('quizContinue')}</button
 					>{/if}
@@ -636,7 +780,8 @@
 		column-gap: 7px;
 		padding-inline-start: 10px;
 	}
-	.verdict b {
+	/* the metro's questions name two lines or a long station: they wrap rather than cut */
+	.wrap b {
 		white-space: normal;
 		text-wrap: balance;
 	}
@@ -818,6 +963,61 @@
 	.numbers button {
 		min-height: 56px;
 		font-size: clamp(26px, 7vw, 32px);
+	}
+	/* Tartib: the stretch's names, small keys in wrapping rows (up to 17 fit a phone); a placed
+	   one keeps its room, so the rows never jump */
+	.order {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 2px 6px;
+	}
+	.order button {
+		height: auto;
+		min-height: 36px;
+		padding: 5px 11px;
+		margin-bottom: 4px;
+		text-transform: none;
+		font: 700 clamp(13px, 3.4vw, 16px)/1.15 var(--f-text);
+		letter-spacing: 0;
+	}
+	.order button.placed {
+		visibility: hidden;
+	}
+	.order button:disabled {
+		--b-ink: var(--ink);
+		--b-a: var(--panel-2);
+		--b-b: var(--panel-2);
+		--b-c: var(--panel-2);
+		--b-lip: var(--panel-lip);
+		opacity: 0.45;
+	}
+	.order button.no {
+		--b-a: var(--red);
+		--b-b: var(--red);
+		--b-c: var(--red);
+		--b-ink: var(--cap-ink);
+		opacity: 1;
+		animation: shake 0.45s ease-in-out;
+	}
+	@keyframes shake {
+		20%,
+		60% {
+			transform: translateX(-6px);
+		}
+		40%,
+		80% {
+			transform: translateX(6px);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.order button.no {
+			animation: none;
+		}
+	}
+	.tally {
+		font-size: 14px;
+		font-weight: 800;
 	}
 	.choices .yes {
 		background: var(--key-hi);
