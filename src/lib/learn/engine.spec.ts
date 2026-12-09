@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { shades } from './progress';
-import { startSession, raceSession, chosen, answer, choiceCount, neighbours } from './engine';
+import {
+	startSession,
+	raceSession,
+	chosen,
+	answer,
+	choiceCount,
+	neighbours,
+	apart
+} from './engine';
 const items = ['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) => ({ id, known: i === 0 }));
 describe('quiz sessions', () => {
 	it('keeps the first N, asks unknowns first and repeats a miss after three intervening places', () => {
@@ -34,6 +42,34 @@ describe('quiz sessions', () => {
 		s = answer(s, false, 0);
 		expect(s.queue).toEqual(['e', 'b']);
 		expect(chosen(items, ['x'])).toBeUndefined();
+	});
+	it('never asks two of one group one after the other (a metro meeting both ways)', () => {
+		const groups = { a1: 'a', a2: 'a', b1: 'b', b2: 'b' };
+		expect(apart(['a1', 'a2', 'x'], groups)).toEqual(['a1', 'x', 'a2']); // later
+		expect(apart(['x', 'a1', 'a2'], groups)).toEqual(['a2', 'x', 'a1']); // else earlier
+		expect(apart(['a1', 'a2', 'b1', 'b2'], groups)).toEqual(['a1', 'b1', 'a2', 'b2']);
+		expect(apart(['a1', 'a2'], groups)).toEqual(['a1', 'a2']); // nowhere apart
+		expect(apart(['x', 'y', 'z'])).toEqual(['x', 'y', 'z']);
+		// a level of ten, five meetings both ways: never back to back, in any shuffle
+		const ten = ['a', 'b', 'c', 'd', 'e'].flatMap((m) => [`meet-${m}`, `pair-${m}`]);
+		const of = Object.fromEntries(ten.map((id) => [id, id.slice(-1)]));
+		const items = ten.map((id) => ({ id, known: false }));
+		for (let run = 0; run < 300; run++) {
+			const s = startSession(items, 10, run % 2 ? 'test' : 'learn', Math.random, of);
+			expect([...s.queue].sort()).toEqual([...ten].sort());
+			for (let i = 1; i < 10; i++) expect(of[s.queue[i]]).not.toBe(of[s.queue[i - 1]]);
+		}
+		// a miss comes back after three others, past its partner
+		let s = startSession(
+			['m', 'x', 'y', 'p', 'z'].map((id) => ({ id, known: false })),
+			5,
+			'learn',
+			() => 0.99,
+			{ m: 'a', p: 'a' }
+		);
+		expect(s.queue).toEqual(['m', 'x', 'y', 'p', 'z']);
+		s = answer(s, false, 0);
+		expect(s.queue).toEqual(['x', 'y', 'p', 'z', 'm']);
 	});
 	it('grows the choices by thirds and uses the nearest available tiles', () => {
 		expect(Array.from({ length: 7 }, (_, i) => choiceCount(i, 6))).toEqual([2, 2, 4, 4, 6, 6, 6]);

@@ -10,7 +10,14 @@
 	import { t, tx } from '#lib/i18n/index.svelte.js';
 	import { bounds, CITY, REGION, WORLD, isWorldArea, type Area, type quizParts } from './area.js';
 	import MetroLayer from './MetroLayer.svelte';
-	import { stationInfo, stationLabel, type MetroMap, type MetroScene } from './metro.js';
+	import {
+		placeStationNames,
+		stationInfo,
+		stationLabel,
+		type MetroMap,
+		type MetroScene,
+		type ScreenDot
+	} from './metro.js';
 	import { alongLine, placeStops, type BusRoute } from './buses.js';
 
 	// The shared atlas for Play, Friends and Learn. Browsing opens parts in place and selects
@@ -158,15 +165,18 @@
 			? stations.find((s) => s.slug === wrong)
 			: undefined
 	);
-	const stationBounds = $derived.by(() => {
-		const framed = sceneOn
+	const framedStations = $derived(
+		sceneOn
 			? pickStations(sceneFrame)
 			: missedStation
 				? [...revealedStations, missedStation]
-				: revealedStations;
-		if (!framed.length) return;
-		return union(framed.map((s) => ({ ...onMap(s), w: 0, h: 0 })));
-	});
+				: revealedStations
+	);
+	const stationBounds = $derived(
+		framedStations.length
+			? union(framedStations.map((s) => ({ ...onMap(s), w: 0, h: 0 })))
+			: undefined
+	);
 	// KADASTR: only the selected quiz's places are tiles.
 	const own = $derived(parts?.tiles ?? area.drawing.shapes);
 	const tiles = $derived(
@@ -237,8 +247,12 @@
 	);
 	function move(to: Camera, animate: boolean) {
 		cancelAnimationFrame(frame);
-		if (!animate || !positioned || matchMedia('(prefers-reduced-motion: reduce)').matches)
+		// where the camera lands the names show at once (a race's reveal is short)
+		const land = () => {
 			camera = to;
+			if (named && !touching) rested = { at: camera, area };
+		};
+		if (!animate || !positioned || matchMedia('(prefers-reduced-motion: reduce)').matches) land();
 		else {
 			const start = camera,
 				time = performance.now();
@@ -246,7 +260,7 @@
 				const u = Math.min(1, (now - time) / 360),
 					v = 1 - (1 - u) ** 3;
 				if (u === 1) {
-					camera = to;
+					land();
 					return;
 				}
 				camera = {
@@ -264,23 +278,43 @@
 	// the stops at its edges; never further out than the whole view (the route fits there already)
 	const focus = $derived.by(() => {
 		if (stationBounds) {
-			const bounds = stationBounds;
 			const top = browse ? Math.max(58, captionHeight + 18) : head,
 				bottom = browse ? 20 : foot;
 			const free = height - top - bottom;
-			const k = Math.max(
-				home.k,
-				Math.min(
-					home.k * 18,
-					(width * 0.55) / Math.max(0.01, bounds.w),
-					(free - 68) / Math.max(0.01, bounds.h)
-				)
-			);
-			return {
-				k,
-				x: width / 2 - (bounds.x + bounds.w / 2) * k,
-				y: top + free / 2 - (bounds.y + bounds.h / 2) * k
+			const fit = (bounds: Rect) => {
+				const k = Math.max(
+					home.k,
+					Math.min(
+						home.k * 18,
+						(width * 0.55) / Math.max(0.01, bounds.w),
+						(free - 68) / Math.max(0.01, bounds.h)
+					)
+				);
+				return {
+					k,
+					x: width / 2 - (bounds.x + bounds.w / 2) * k,
+					y: top + free / 2 - (bounds.y + bounds.h / 2) * k
+				};
 			};
+			const at = fit(stationBounds);
+			if (!metro || browse) return at;
+			// a line's end next to the frame but under the pill or the keys comes into the frame too
+			const framed = new Set(framedStations.map((s) => s.slug));
+			const hidden = metro.lines
+				.flatMap(({ stations: line }) => [
+					[line[0], line[1]],
+					[line.at(-1)!, line.at(-2)!]
+				])
+				.filter(([end, next]) => next && !framed.has(end.slug) && framed.has(next.slug))
+				.map(([end]) => ({ ...onMap(end), w: 0, h: 0 }))
+				.filter(({ x, y }) => {
+					const sx = x * at.k + at.x,
+						sy = y * at.k + at.y;
+					return (
+						sx > 0 && sx < width && ((sy > 0 && sy < top) || (sy > height - bottom && sy < height))
+					);
+				});
+			return hidden.length ? fit(union([stationBounds, ...hidden])) : at;
 		}
 		if (!routeBox || !stops) return undefined;
 		const free = height - foot - head,
@@ -445,12 +479,15 @@
 	let touching = $state(false);
 	let rested = $state.raw<{ at: Camera; area: Area }>();
 	$effect(() => {
-		if (!named || touching) return;
+		if (!named || touching || (rested?.at === camera && rested.area === area)) return;
 		const snapshot = { at: camera, area };
 		const timer = setTimeout(() => (rested = snapshot), 120);
 		return () => clearTimeout(timer);
 	});
 	const still = $derived(rested?.area === area ? rested.at : undefined);
+	// the stations' names are set for the camera at rest: they ride along a pan (a reveal's small
+	// shift as the keys change), and hide while it zooms
+	const stationNamesOn = $derived(!!still && Math.abs(camera.k / still.k - 1) < 0.02);
 	const back = $derived(!!((inside || upFromRoot) && onnavigate));
 	// KADASTR: reserve the actual attribution footprint, including when the language changes.
 	let creditWidth = $state(0),
@@ -503,17 +540,7 @@
 		if (!browse)
 			rects.push({ x: 0, y: 0, w: width, h: head }, { x: 0, y: height - foot, w: width, h: foot });
 		rects.push(...alongLine(line));
-		if (metro && still)
-			for (const station of stations) {
-				const p = onMap(station);
-				const radius = station.slug === metroActive || scene?.lit?.includes(station.slug) ? 9 : 5;
-				rects.push({
-					x: p.x * still.k + still.x - radius,
-					y: p.y * still.k + still.y - radius,
-					w: 2 * radius,
-					h: 2 * radius
-				});
-			}
+		for (const { x, y, r } of stationDots) rects.push({ x: x - r, y: y - r, w: 2 * r, h: 2 * r });
 		if (still && reviewRoutes)
 			for (const r of reviewRoutes) rects.push(...alongLine(lineAt(r, still)));
 		if (back) rects.push({ x: inset + 6, y: 6, w: 52, h: 52 });
@@ -568,31 +595,116 @@
 		const preferred = top - upper > lower - bottom ? above : below;
 		return { x, y: Math.max(upper + h / 2, Math.min(lower - h / 2, preferred)) };
 	}
-	// Reserve space for the active group before fitting any other station names.
-	const metroLabels = $derived.by((): MapName[] => {
+	// every station's dot on the screen at rest (a lit one with its halo), and the tracks there
+	const stationDots = $derived.by((): ScreenDot[] => {
+		if (!metro || !still) return [];
+		return stations.map((station) => {
+			const p = onMap(station);
+			const r = station.slug === metroActive || scene?.lit?.includes(station.slug) ? 9 : 5;
+			return { slug: station.slug, x: p.x * still.k + still.x, y: p.y * still.k + still.y, r };
+		});
+	});
+	const metroTracks = $derived.by((): Point[] => {
 		if (!metro || !still || !named) return [];
+		const out: Point[] = [];
+		const off = (p: Point, q: Point) =>
+			Math.max(p.x, q.x) < 0 ||
+			Math.min(p.x, q.x) > width ||
+			Math.max(p.y, q.y) < 0 ||
+			Math.min(p.y, q.y) > height;
+		for (const line of metro.lines) {
+			const track = points(line.d).map(([x, y]) => {
+				const p = onMap({ x, y });
+				return { x: p.x * still.k + still.x, y: p.y * still.k + still.y };
+			});
+			for (let i = 0; i + 1 < track.length; i++) {
+				const p = track[i],
+					q = track[i + 1];
+				if (off(p, q)) continue;
+				const steps = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / 6));
+				for (let k = 0; k <= steps; k++)
+					out.push({ x: p.x + ((q.x - p.x) * k) / steps, y: p.y + ((q.y - p.y) * k) / steps });
+			}
+		}
+		return out;
+	});
+	// The named stations (a reveal's asked and answer, a tapped one and its neighbours) go beside
+	// their own dots first; browsing, the others' names then show where they fit.
+	const metroLabels = $derived.by(() => {
+		type Named = ScreenDot & { name: string; two?: string; sizes: { w: number; h: number }[] };
+		const none = { beside: [] as Named[], optional: [] as MapName[] };
+		if (!metro || !still || !named) return none;
 		void fontVersion;
 		const ctx = document.createElement('canvas').getContext('2d');
-		if (!ctx) return [];
+		if (!ctx) return none;
 		ctx.font = `700 ${fontSize}px ${getComputedStyle(svg).getPropertyValue('--f-text')}`;
-		const ordered = browse
-			? [...revealedStations, ...stations.filter((s) => !revealedStations.includes(s))]
-			: revealedStations;
-		return ordered.map((s, index) => {
+		const wide = (text: string) => ctx.measureText(text).width + 6;
+		const sized = (s: (typeof stations)[number]) => {
 			const name = tx(s.name);
-			return stationLabel(
-				{ ...onMap(s), slug: s.slug, name, w: ctx.measureText(name).width + 6, h: fontSize + 4 },
-				still.k,
-				index < revealedStations.length
-			);
-		});
+			return { slug: s.slug, name, w: wide(name), h: fontSize + 4 };
+		};
+		// a long name may take two lines, broken where they come out the most even
+		const twoLines = (name: string) => {
+			const words = name.split(' ');
+			const cuts = words
+				.slice(1)
+				.map((_, i) => [words.slice(0, i + 1).join(' '), words.slice(i + 1).join(' ')]);
+			const [a, b] = cuts.sort(
+				(x, y) => Math.max(...x.map(wide)) - Math.max(...y.map(wide))
+			)[0] ?? [name, ''];
+			return b
+				? { two: `${a}\n${b}`, w: Math.max(wide(a), wide(b)), h: 2 * fontSize + 6 }
+				: undefined;
+		};
+		const dots = new Map(stationDots.map((d) => [d.slug, d]));
+		return {
+			beside: revealedStations.flatMap((s): Named[] => {
+				const dot = dots.get(s.slug);
+				if (!dot) return [];
+				const { name, w, h } = sized(s);
+				const two = twoLines(name);
+				return [{ ...dot, name, two: two?.two, sizes: two ? [{ w, h }, two] : [{ w, h }] }];
+			}),
+			optional: browse
+				? stations
+						.filter((s) => !revealedStations.includes(s))
+						.map((s) => stationLabel({ ...onMap(s), ...sized(s) }, still.k))
+				: []
+		};
 	});
 
 	const layout = $derived.by(() => {
 		// a bus's answer: the map is its stops' alone, the districts' names fade out
 		if (!named || !still || stops) return { names: [], preferBelow: false };
-		const place = (blocked: Rect[]) =>
-			visibleNames(metro ? metroLabels : labels, still, home.k, width, height, blocked);
+		const place = (blocked: Rect[]) => {
+			if (!metro) return visibleNames(labels, still, home.k, width, height, blocked);
+			const { beside, optional } = metroLabels;
+			const spots = placeStationNames(
+				beside,
+				stationDots,
+				metroTracks,
+				{ x: 4, y: 4, w: width - 8, h: height - 8 },
+				blocked
+			);
+			const placed = spots.map((spot): MapName => {
+				const { slug, name, two, sizes } = beside.find((b) => b.slug === spot.slug)!;
+				const { w, h } = sizes[spot.lines - 1];
+				const x = (spot.x - still.x) / still.k,
+					y = (spot.y - still.y) / still.k;
+				const text = spot.lines > 1 && two ? two : name;
+				return { slug, name: text, x, y, w, h, minZoom: 1, main: { x, y, w: 0, h: 0 }, rings: [] };
+			});
+			const boxes = placed.map(({ w, h }, i) => ({
+				x: spots[i].x - w / 2,
+				y: spots[i].y - h / 2,
+				w,
+				h
+			}));
+			return [
+				...placed,
+				...visibleNames(optional, still, home.k, width, height, [...blocked, ...boxes])
+			];
+		};
 		const above = captionAt(still, false);
 		if (!above) return { names: place(obstacles), preferBelow: false };
 		const withCaption = (p: Point) =>
@@ -1063,7 +1175,7 @@
 				aria-hidden="true"
 				style:--name-size="{fontSize}px"
 			>
-				{#each metro && still !== camera ? [] : shownNames as l (l.slug)}
+				{#each metro && !stationNamesOn ? [] : shownNames as l (l.slug)}
 					{@const p = screen(l)}
 					<text
 						transition:fade={{
@@ -1071,7 +1183,11 @@
 						}}
 						data-label={metro ? l.slug : undefined}
 						x={p.x}
-						y={p.y}>{l.name}</text
+						y={p.y}
+						>{#if l.name.includes('\n')}{#each l.name.split('\n') as line, i (i)}<tspan
+									x={p.x}
+									dy={i ? '1.15em' : '-0.575em'}>{line}</tspan
+								>{/each}{:else}{l.name}{/if}</text
 					>
 				{/each}
 				<!-- a bus's stops, a dot and its name each, once the camera rests on the route -->

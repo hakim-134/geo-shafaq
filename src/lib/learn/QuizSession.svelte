@@ -35,6 +35,7 @@
 		lineShort,
 		metroClock,
 		metroFace,
+		metroGroups,
 		metroQuestion,
 		metroRight,
 		nearestStations,
@@ -110,7 +111,16 @@
 		untrack(() =>
 			race
 				? raceSession(race.questions, race.answered, race.rights)
-				: startSession(picked ?? quiz.items, levelSize, mode)
+				: startSession(
+						picked ?? quiz.items,
+						levelSize,
+						mode,
+						Math.random,
+						metroGroups(
+							metro,
+							quiz.items.map((i) => i.id)
+						)
+					)
 		)
 	);
 	let items = $state.raw(untrack(() => quiz.items));
@@ -322,8 +332,7 @@
 				const line = metroAsked.stations.map((s) => s.slug);
 				taps = [line[0]];
 				choices = scrambled(line.slice(1));
-			}
-			else if (metro && askLine) choices = metro.lines.map((line) => line.slug);
+			} else if (metro && askLine) choices = metro.lines.map((line) => line.slug);
 			else if (metro) choices = shuffled(nearestStations(metro, slug, n));
 			else {
 				// A bus uses its midpoint. KADASTR: choose only from this set's tiles.
@@ -469,7 +478,9 @@
 		} else if (!metro && !buses && (stepRight || mode === 'test')) {
 			// a bus waits for "Davom etish": its stops are the useful part
 			timer = setTimeout(next, stepRight ? (kind === 'name' ? 400 : 600) : 1200);
-		} else if (race) timer = setTimeout(next, 1500); // a bus in a race: its stops a moment, then on
+		} else if (race)
+			// a race's reveal a moment, then on: a bus's stops; the metro's stations, named
+			timer = setTimeout(next, metro ? 2200 : 1500);
 	}
 </script>
 
@@ -642,8 +653,15 @@
 					<!-- KADASTR: the name linking a mahalla and its mavze is part of the learning question. -->
 					{#if metro && answered}
 						{#if timedOut}<small>{t('timeUp')}</small>{/if}
-					{:else if side}<small class="d tally" data-found={taps.length}
-							>{taps.length}/{side.neighbours.length}</small
+					{:else if side}<span
+							class="slots"
+							data-found={taps.length}
+							role="img"
+							aria-label="{taps.length}/{side.neighbours.length}"
+							>{#each side.neighbours as neighbour, k (neighbour.slug)}<span
+									class="slot"
+									class:on={k < taps.length}>{k < taps.length ? '✓' : ''}</span
+								>{/each}</span
 						>
 					{:else if two && kind === 'find'}<small>{t(stepHint)}</small>
 					{:else if kind === 'find' && (flags || capitals)}<small
@@ -1015,9 +1033,37 @@
 			animation: none;
 		}
 	}
-	.tally {
-		font-size: 14px;
-		font-weight: 800;
+	/* Qo‘shnilar: a slot for each neighbour under the question, filling green as it is found */
+	.slots {
+		display: flex;
+		justify-content: center;
+		gap: 8px;
+		margin-top: 4px;
+	}
+	.slot {
+		display: grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		border-radius: 50%;
+		border: 2.5px solid var(--cap-ink-2);
+		color: var(--ring-deep);
+		font: 800 13px/1 var(--f-disp);
+	}
+	.slot.on {
+		background: var(--key-hi);
+		border-color: var(--key-hi);
+		animation: slot-fill 0.35s var(--spring);
+	}
+	@keyframes slot-fill {
+		from {
+			transform: scale(0.4);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.slot.on {
+			animation: none;
+		}
 	}
 	.choices .yes {
 		background: var(--key-hi);

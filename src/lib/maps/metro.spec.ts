@@ -3,6 +3,7 @@ import {
 	lineShort,
 	metroClock,
 	metroFace,
+	metroGroups,
 	metroItem,
 	metroJudge,
 	metroKind,
@@ -13,6 +14,7 @@ import {
 	metroTopics,
 	nearestStations,
 	openingStep,
+	placeStationNames,
 	questionScene,
 	reviewScene,
 	stationInfo,
@@ -62,47 +64,111 @@ describe('metro stations', () => {
 		expect(nearestStations(map, 'b', 2)).toEqual(['b', 'd']);
 		expect(nearestStations(map, 'b', 4)).toEqual(['b', 'd', 'a', 'c']);
 	});
-	it.each(['reveal', 'card'])('keeps the active group legible on a crowded phone %s', (mode) => {
-		// A nearly horizontal stretch of Chilonzor with two interchanges close to its dots.
-		const stops = [
-			['Hamid Olimjon', 265, 204, 86],
-			['Amir Temur Xiyoboni', 230, 220, 127],
-			['Mustaqillik Maydoni', 198, 211, 125],
-			['Paxtakor', 155, 204, 59],
-			['Xalqlar Do‘stligi', 124, 222, 96],
-			['Yunus Rajabiy', 230, 223, 90],
-			['Alisher Navoiy', 155, 200, 91]
-		] as const;
-		const required = mode === 'reveal' ? [2, 0, 1, 3, 4] : [2, 1, 3];
-		const label = (i: number) => {
-			const [name, x, y, w] = stops[i];
-			return stationLabel({ slug: name, name, x, y, w, h: 16 }, 1, required.includes(i));
-		};
+	// Each named station's name beside its own dot: inside the view, off every dot, name and
+	// cover, and nearer its own dot than any other named one.
+	function beside(
+		stops: readonly (readonly [string, number, number, number])[],
+		required: number[],
+		lit: number,
+		blocked: Rect[]
+	) {
+		const dots = stops.map(([slug, x, y], i) => ({ slug, x, y, r: i === lit ? 9 : 5 }));
 		const obstacles = [
-			...stops.map(([, x, y]) => ({ x: x - 5, y: y - 5, w: 10, h: 10 })),
-			{ x: 0, y: 0, w: 390, h: 145 },
-			{ x: 0, y: 335, w: 390, h: 509 }
+			...dots.map(({ x, y, r }) => ({ x: x - r, y: y - r, w: 2 * r, h: 2 * r })),
+			...blocked
 		];
-		const group = required.map(label);
-		const optional =
-			mode === 'card' ? stops.flatMap((_, i) => (required.includes(i) ? [] : [label(i)])) : [];
-		const fit = (names: typeof group) =>
-			visibleNames(names, { x: 0, y: 0, k: 1 }, 1, 390, 844, obstacles);
-		const shown = fit([...group, ...optional]);
-		expect(shown.slice(0, group.length).map((s) => s.slug)).toEqual(group.map((s) => s.slug));
-		expect(shown.slice(0, group.length)).toEqual(fit(group));
-
+		// one line, or two (about 60% as wide) where the name has two words
+		const names = required.map((i) => {
+			const [name, , , w] = stops[i];
+			const sizes = [
+				{ w, h: 16 },
+				...(name.includes(' ') ? [{ w: Math.ceil(w * 0.6), h: 30 }] : [])
+			];
+			return { ...dots[i], sizes };
+		});
+		const tracks = dots.map(({ x, y }) => ({ x, y }));
+		const spots = placeStationNames(names, dots, tracks, { x: 4, y: 4, w: 382, h: 836 }, obstacles);
+		const away = (p: { x: number; y: number }, b: Rect) =>
+			Math.hypot(Math.max(b.x - p.x, 0, p.x - b.x - b.w), Math.max(b.y - p.y, 0, p.y - b.y - b.h));
 		const occupied: Rect[] = [...obstacles];
-		for (const { x, y, w, h } of shown) {
-			const left = x - w / 2,
-				top = y - h / 2;
-			expect(left).toBeGreaterThanOrEqual(4);
-			expect(left + w).toBeLessThanOrEqual(386);
+		const boxes = spots.map((spot) => {
+			const { w, h } = names.find((n) => n.slug === spot.slug)!.sizes[spot.lines - 1];
+			const box = { x: spot.x - w / 2, y: spot.y - h / 2, w, h };
+			expect(box.x).toBeGreaterThanOrEqual(4);
+			expect(box.x + w).toBeLessThanOrEqual(386);
 			expect(
-				occupied.some((r) => left < r.x + r.w && r.x < left + w && top < r.y + r.h && r.y < top + h)
+				occupied.some(
+					(r) => box.x < r.x + r.w && r.x < box.x + w && box.y < r.y + r.h && r.y < box.y + h
+				)
 			).toBe(false);
-			occupied.push({ x: left, y: top, w, h });
+			occupied.push(box);
+			const own = away(
+				dots.find((d) => d.slug === spot.slug)!,
+				box
+			);
+			expect(own).toBeLessThanOrEqual(9 + 3 + h + 2 + 1);
+			for (const other of names)
+				if (other.slug !== spot.slug) expect(away(other, box)).toBeGreaterThan(own);
+			return box;
+		});
+		return { spots, boxes, obstacles };
+	}
+	it.each(['reveal', 'card'])(
+		'names the active group beside its own dots on a crowded phone %s',
+		(mode) => {
+			// Mustaqillik Maydoni's reveal on a phone: a nearly horizontal stretch of Chilonzor, two
+			// interchanges close to its dots and the Yunosobod line's grey dots above
+			const stops = [
+				['Hamid Olimjon', 302, 310, 86],
+				['Amir Temur Xiyoboni', 250, 340, 127],
+				['Mustaqillik Maydoni', 202, 325, 125],
+				['Paxtakor', 135, 310, 59],
+				['Xalqlar Do‘stligi', 88, 344, 96],
+				['Yunus Rajabiy', 253, 331, 90],
+				['Alisher Navoiy', 135, 301, 91],
+				['Abdulla Qodiriy', 248, 295, 98]
+			] as const;
+			const required = mode === 'reveal' ? [2, 0, 1, 3, 4] : [2, 1, 3];
+			const bands = [
+				{ x: 0, y: 0, w: 390, h: 82 },
+				{ x: 0, y: 586, w: 390, h: 258 }
+			];
+			const { spots, boxes, obstacles } = beside(stops, required, 2, bands);
+			expect(spots.map((s) => s.slug)).toEqual(required.map((i) => stops[i][0]));
+			if (mode === 'card') {
+				// browsing, the others' names only where they fit, never over the group's
+				const optional = stops.flatMap(([name, x, y, w], i) =>
+					required.includes(i) ? [] : [stationLabel({ slug: name, name, x, y, w, h: 16 }, 1)]
+				);
+				const shown = visibleNames(optional, { x: 0, y: 0, k: 1 }, 1, 390, 844, [
+					...obstacles,
+					...boxes
+				]);
+				for (const { x, y, w, h } of shown)
+					expect(
+						[...obstacles, ...boxes].some(
+							(r) =>
+								x - w / 2 < r.x + r.w && r.x < x + w / 2 && y - h / 2 < r.y + r.h && r.y < y + h / 2
+						)
+					).toBe(false);
+			}
 		}
+	);
+	it('never sets a name beside another named dot (Chorsu’s neighbours)', () => {
+		// Qo‘shnilar's answer on a phone: Chorsu lit, Tinchlik and G‘afur G‘ulom named
+		const stops = [
+			['Chorsu', 220, 458, 50],
+			['Tinchlik', 142, 418, 56],
+			['G‘afur G‘ulom', 262, 444, 82],
+			['Beruniy', 87, 342, 52],
+			['Alisher Navoiy', 302, 495, 91],
+			['Paxtakor', 301, 505, 59]
+		] as const;
+		const { spots } = beside(stops, [0, 1, 2], 0, [
+			{ x: 0, y: 0, w: 390, h: 80 },
+			{ x: 0, y: 760, w: 390, h: 84 }
+		]);
+		expect(spots.map((s) => s.slug)).toEqual(['Chorsu', 'Tinchlik', 'G‘afur G‘ulom']);
 	});
 	it('opens the first incomplete step, or the final step when all are passed', () => {
 		const passed = { known: 50, count: 50 },
@@ -190,6 +256,23 @@ describe('the metro steps', () => {
 			'bus-131'
 		])
 			expect(metroQuestion(net, bad)).toBeUndefined();
+	});
+	it('groups a meeting’s two questions, so they are never asked one after the other', () => {
+		const groups = metroGroups(net, [
+			'metromeet-chilonzor-ozbekiston',
+			'metropair-b',
+			'metropair-j',
+			'metromeet-ozbekiston-chilonzor',
+			'metroside-b',
+			'metro-b'
+		]);
+		expect(groups).toEqual({
+			'metromeet-chilonzor-ozbekiston': 'metro-b|metro-h',
+			'metropair-b': 'metro-b|metro-h',
+			'metromeet-ozbekiston-chilonzor': 'metro-b|metro-h',
+			'metropair-j': 'metro-f|metro-j'
+		});
+		expect(metroGroups(undefined, ['metropair-b'])).toEqual({});
 	});
 	it('judges a pick as the server does', () => {
 		const right = (id: string, pick: string) => metroRight(id, pick, net);

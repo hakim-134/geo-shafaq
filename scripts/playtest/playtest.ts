@@ -3233,11 +3233,28 @@ type MetroDrawing = import('../../src/lib/maps/metro.ts').MetroMap;
 type QuizItems = { items: { id: string; place?: string; name: { uz: string } }[] };
 
 /** A tap on a station's dot until `done` shows: a tap where dots crowd only zooms in first, so
- *  the dot is measured again after every glide. A race's last answer may end it at once: then
+ *  the dot is measured again after every glide; one a zoom left hidden is brought back with "−". A race's last answer may end it at once: then
  *  the podium (or the board) is done too. */
 async function tapStation(p: Player, slug: string, done: string) {
 	for (let attempt = 0; attempt < 6; attempt++) {
 		await sleep(420);
+		// a crowd zoom may leave a far dot off the screen or under the pill: "−" first, as a player
+		const hidden = await p.page.$eval(`circle.hit[data-slug="${slug}"]`, (c) => {
+			const r = c.getBoundingClientRect(),
+				x = r.x + r.width / 2,
+				y = r.y + r.height / 2;
+			if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return true;
+			return [
+				...document.querySelectorAll('.head > :not(.racers), .racers > li, .cap, .controls > *')
+			].some((e) => {
+				const b = e.getBoundingClientRect();
+				return x > b.left && x < b.right && y > b.top && y < b.bottom;
+			});
+		});
+		if (hidden && (await p.has('button.zoom'))) {
+			await p.tap(await p.find('button.zoom'));
+			continue;
+		}
 		const dot = await p.find(`circle.hit[data-slug="${slug}"]`);
 		const rect = await dot.boundingBox();
 		if (!rect) throw new Error(`Station outside the map: ${slug}`);
@@ -3246,6 +3263,45 @@ async function tapStation(p: Player, slug: string, done: string) {
 		if (await p.page.$(`${done}, .podium, .board`)) return;
 	}
 	throw new Error(`Could not tap ${slug} (want ${done})`);
+}
+
+/** The metro's dots under what covers the map (the pill and the faces under it, the keys, the
+ *  counts): at rest the whole network must be clear of them; Tartib's question its stretch (the
+ *  dots not quiet); a reveal every dot it marks or names, and on the screen. */
+async function coveredDots(p: Player, framed: 'all' | 'stretch' | 'marked') {
+	return p.page.evaluate((framed: string) => {
+		const covers = [
+			...document.querySelectorAll(
+				'.head > :not(.racers), .racers > li, .cap.exit, .cap.score, .cap.count, .controls > *, button.zoom'
+			)
+		]
+			.map((e) => e.getBoundingClientRect())
+			.filter((r) => r.width && r.height);
+		const named = new Set(
+			[...document.querySelectorAll('[data-label]')].map((e) => e.getAttribute('data-label'))
+		);
+		const out: string[] = [];
+		for (const c of document.querySelectorAll('.metro circle.hit[data-slug]')) {
+			const slug = c.getAttribute('data-slug')!;
+			const marked =
+				framed === 'stretch'
+					? !c.closest('.quiet')
+					: named.has(slug) || !!c.closest('.lit, .found, .wrong, .correct, .picked');
+			if (framed !== 'all' && !marked) continue;
+			const r = c.getBoundingClientRect(),
+				x = r.x + r.width / 2,
+				y = r.y + r.height / 2;
+			if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) {
+				if (marked) out.push(`${slug} (off the screen)`);
+				continue;
+			}
+			if (
+				covers.some((b) => x + 5 > b.left && x - 5 < b.right && y + 5 > b.top && y - 5 < b.bottom)
+			)
+				out.push(slug);
+		}
+		return out;
+	}, framed);
 }
 
 /** A station's line, its place on it and its neighbours there, from the metro's drawing. */
@@ -3269,7 +3325,29 @@ function farStation(drawing: MetroDrawing, avoid: string[]) {
 async function metro(browser: Browser, view: View, dir: string) {
 	const p = new Player(view, 'metro', dir);
 	await p.open(browser);
-	const shot = (name: string) => p.shot('metro', name);
+	// O‘rganish's maps are the game's own: no Yandex
+	await p.page.setRequestInterception(true);
+	p.page.on('request', (r) => {
+		if (/(^|\.)(yandex|yastatic|yandexcloud)\./i.test(new URL(r.url()).hostname)) return r.abort();
+		return r.continue();
+	});
+	// an answer's picture once the map rests (its camera the same twice running), its names still on
+	async function shot(name: string) {
+		if (/answer|reveal/.test(name)) {
+			let last = '';
+			for (let k = 0; k < 20; k++) {
+				const now = await p.page
+					.$eval('svg g[transform^="translate"]', (e) => e.getAttribute('transform'))
+					.catch(() => '');
+				if (now && now === last) break;
+				last = now ?? '';
+				await sleep(150);
+			}
+			if (!(await p.has('[data-label]')))
+				problems.push(`${view.name} metro: ${name}: no station named once the map rests`);
+		}
+		await p.shot('metro', name);
+	}
 	const button = async (label: RegExp) => p.tap(await p.findText(label));
 	const card = (step: string, mode = 'learn', size = 5) =>
 		`a[href*="/learn/metro-${step}-toshkent?mode=${mode}"][href$="size=${size}"]`;
@@ -3284,6 +3362,12 @@ async function metro(browser: Browser, view: View, dir: string) {
 			if (await p.page.$(`circle[data-active][data-slug="${slug}"]`)) return;
 		}
 		throw new Error(`Could not select ${slug}`);
+	}
+	// every frame keeps its dots out from under the pill and the keys
+	async function clear(framed: 'all' | 'stretch' | 'marked', where: string) {
+		const under = await coveredDots(p, framed);
+		if (under.length)
+			problems.push(`${view.name} metro: ${where}: ${under.join(', ')} under the pill or the keys`);
 	}
 	try {
 		p.begin();
@@ -3351,6 +3435,7 @@ async function metro(browser: Browser, view: View, dir: string) {
 				const line = drawing.lines.find((l) => l.stations.some((s) => s.slug === slug))!;
 				await sleep(450);
 				await shot(`${step}-${mode}-${i}-ask`);
+				await clear('all', `${step}-${mode}-${i}-ask`);
 				const wrongTap = practiceMiss && i === 1;
 				const missed = wrongTap
 					? stops.find(
@@ -3388,6 +3473,7 @@ async function metro(browser: Browser, view: View, dir: string) {
 							throw new Error(`Station outside the correction view: ${target}`);
 					}
 					await shot('stations-wrong-reveal');
+					await clear('marked', 'stations-wrong-reveal');
 				} else {
 					for (const named of line.stations.slice(Math.max(0, index - 1), index + 2)) {
 						await p.find(`[data-label="${named.slug}"]`);
@@ -3399,6 +3485,7 @@ async function metro(browser: Browser, view: View, dir: string) {
 					`${line.stations[index].name.uz} · ${line.name.uz}`
 				);
 				await shot(`${step}-${mode}-${i}-answer`);
+				await clear('marked', `${step}-${mode}-${i}-answer`);
 				await button(/^Davom etish$/i);
 			}
 			await p.find('[data-result] .mini svg .metro');
@@ -3442,6 +3529,7 @@ async function metro(browser: Browser, view: View, dir: string) {
 		// Kesishmalar: two lines, tap where they meet; or a meeting station, tap its pair
 		async function meetings() {
 			const quiz = await open('meetings');
+			const met: string[] = []; // a level of five asks five meetings
 			for (let i = 1; i <= 5; i++) {
 				const item = await asked(i, quiz);
 				let pair: string[];
@@ -3460,7 +3548,12 @@ async function metro(browser: Browser, view: View, dir: string) {
 					if (pair[0] !== a) pair = [pair[1], pair[0]];
 					answer = pair[1];
 				}
+				const meeting = [...pair].sort().join('+');
+				if (met.includes(meeting))
+					problems.push(`${view.name} metro: Kesishmalar asks ${meeting} again (question ${i})`);
+				met.push(meeting);
 				await shot(`meetings-learn-${i}-ask`);
+				await clear('all', `meetings-learn-${i}-ask`);
 				await pickStation(answer);
 				if (i === 1) await shot('meetings-learn-1-selected');
 				await button(/^Tasdiqlash$/i);
@@ -3469,6 +3562,7 @@ async function metro(browser: Browser, view: View, dir: string) {
 				for (const s of pair) await p.find(`[data-label="${s}"]`);
 				await p.find('.metro line.lit');
 				await shot(`meetings-learn-${i}-answer`);
+				await clear('marked', `meetings-learn-${i}-answer`);
 				await button(/^Davom etish$/i);
 			}
 			await result('meetings', false);
@@ -3482,11 +3576,20 @@ async function metro(browser: Browser, view: View, dir: string) {
 				const near = stop.neighbours.map((s) => s.slug);
 				await p.find(`[data-label="${stop.station.slug}"]`);
 				await shot(`neighbours-learn-${i}-ask`);
+				await clear('all', `neighbours-learn-${i}-ask`);
+				// how many are found: a slot a neighbour under the question, none filled yet
+				const slots = await p.page.$$eval('.pill .slots .slot', (els) =>
+					els.map((e) => e.classList.contains('on'))
+				);
+				if (slots.length !== near.length || slots.some(Boolean))
+					problems.push(
+						`${view.name} metro: Qo‘shnilar ${i} shows ${JSON.stringify(slots)} slots, want ${near.length} empty`
+					);
 				const found = (s: string) => `.metro .found circle.hit[data-slug="${s}"]`;
 				if (i === 1) {
 					if (near.length > 1) {
 						await tapStation(p, near[0], found(near[0]));
-						await p.find(`.tally[data-found="1"]`);
+						await p.find(`.slots[data-found="1"] .slot.on`);
 						await p.find(`[data-label="${near[0]}"]`);
 						await shot('neighbours-learn-1-found');
 					}
@@ -3502,6 +3605,7 @@ async function metro(browser: Browser, view: View, dir: string) {
 					);
 					await sleep(600);
 					await shot('neighbours-wrong-reveal');
+					await clear('marked', 'neighbours-wrong-reveal');
 				} else
 					for (const [k, s] of near.entries()) {
 						await tapStation(p, s, found(s));
@@ -3510,6 +3614,7 @@ async function metro(browser: Browser, view: View, dir: string) {
 				await pillIs(`${stop.station.name.uz} · ${stop.line.name.uz}`);
 				for (const s of [stop.station.slug, ...near]) await p.find(`[data-label="${s}"]`);
 				await shot(`neighbours-learn-${i}-answer`);
+				await clear('marked', `neighbours-learn-${i}-answer`);
 				await button(/^Davom etish$/i);
 			}
 			await result('neighbours', true);
@@ -3533,6 +3638,7 @@ async function metro(browser: Browser, view: View, dir: string) {
 				if (!box || box.y < 0 || box.y + box.height > view.height)
 					throw new Error('order: the names do not fit on the screen');
 				await shot(`order-learn-${i}-ask`);
+				await clear('stretch', `order-learn-${i}-ask`);
 				const chip = (s: string) => p.find(`.order button[data-choice="${s}"]`);
 				if (i === 1) {
 					await p.tap(await chip(stretch.at(-1)!));
@@ -3550,6 +3656,7 @@ async function metro(browser: Browser, view: View, dir: string) {
 				for (const s of stretch) await p.find(`[data-label="${s}"]`);
 				await sleep(400);
 				await shot(i === 1 ? 'order-wrong-reveal' : `order-learn-${i}-answer`);
+				await clear('marked', i === 1 ? 'order-wrong-reveal' : `order-learn-${i}-answer`);
 				await button(/^Davom etish$/i);
 			}
 			await result('order', true);
@@ -3656,15 +3763,52 @@ async function metroRace(browser: Browser, view: View, dir: string) {
 				const id = await pill.evaluate((el) => el.getAttribute('data-item')!);
 				const stop = metroStop(drawing, 'metro-' + id.slice('metroside-'.length));
 				const near = stop.neighbours.map((s) => s.slug);
+				if (n === 1 && p === host) {
+					await sleep(500);
+					const under = await coveredDots(p, 'all');
+					if (under.length)
+						problems.push(
+							`${view.name} ${J}: ${under.join(', ')} under the pill, the faces or the keys`
+						);
+				}
 				if (n === missAt) {
 					const wrong = farStation(drawing, [stop.station.slug, ...near]);
 					await tapStation(p, wrong, `.metro .wrong circle.hit[data-slug="${wrong}"]`);
-					await p.shot(J, 'race-miss', 'a wrong tap in the race: red, the neighbours blink');
 				} else
 					for (const s of near)
 						await tapStation(p, s, `.metro .found circle.hit[data-slug="${s}"]`);
-				if (p === host && n === 1)
-					await p.shot(J, 'race-answer', 'a right answer, the others below');
+				if ((p === host && n === 1) || n === missAt) {
+					// the reveal names the station and its neighbours at once, and long enough to read
+					const t0 = Date.now();
+					for (const s of [stop.station.slug, ...near])
+						await p.find(`[data-label="${s}"]`, 1500).catch(() => {
+							problems.push(`${view.name} ${J}: the race's reveal ${n} does not name ${s}`);
+						});
+					const late = Date.now() - t0;
+					if (late > 800)
+						problems.push(
+							`${view.name} ${J}: the race's reveal ${n} named its stations after ${late} ms`
+						);
+					const under = await coveredDots(p, 'marked');
+					if (under.length)
+						problems.push(
+							`${view.name} ${J}: reveal ${n}: ${under.join(', ')} under the pill or the keys`
+						);
+					if (n === missAt)
+						await p.shot(
+							J,
+							'race-miss',
+							'a wrong tap in the race: red and named, the neighbours blink, named'
+						);
+					else
+						await p.shot(J, 'race-answer', 'a right answer: the station and its neighbours named');
+					await sleep(Math.max(0, 1300 - (Date.now() - t0)));
+					if (
+						!(await p.has(`[data-question="${n}"] .verdict-mark`)) ||
+						!(await p.has(`[data-label="${stop.station.slug}"]`))
+					)
+						problems.push(`${view.name} ${J}: the race's reveal ${n} went before 1.3 s`);
+				}
 			}
 		}
 		await Promise.all([run(host), run(friend, 2)]);

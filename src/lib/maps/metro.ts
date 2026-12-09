@@ -161,6 +161,22 @@ export function metroQuestion(map: MetroMap | undefined, id: string): MetroQuest
 	}
 }
 
+/** Kesishmalar's groups (`Groups`): a meeting's two questions, "where do these lines meet?"
+ *  and "X joins which station?", are one group, never asked one after the other. */
+export function metroGroups(map: MetroMap | undefined, ids: readonly string[]) {
+	const groups: Record<string, string> = {};
+	for (const id of ids) {
+		const q = metroQuestion(map, id);
+		const pair = q?.kind === 'meet' ? q.pair : q?.kind === 'pair' ? [q.station, q.pair] : undefined;
+		if (pair)
+			groups[id] = pair
+				.map((s) => s.slug)
+				.sort()
+				.join('|');
+	}
+	return groups;
+}
+
 /** The right answer as the server keeps it (`learn.Item.Answer`): a station or a line's slug;
  *  "a|b" either station of a meeting; "a+b" the neighbours as a set; "a>b>c" a stretch in order. */
 export function metroTarget(q: MetroQuestion) {
@@ -442,15 +458,13 @@ export function stretchTrack(line: Pick<MetroLine, 'd' | 'stations'>, from: stri
 	return path.map(([x, y], k) => `${k ? 'L' : 'M'}${r(x)} ${r(y)}`).join(' ');
 }
 
-/** Required names can move to either side of their visible dot. Other names stay local. */
+/** A station's name where it only shows if it fits (the card's browsing): to the right of its
+ *  dot, its room the dot's own. */
 export function stationLabel(
 	dot: Pick<MapName, 'slug' | 'name' | 'x' | 'y' | 'w' | 'h'>,
-	scale: number,
-	required: boolean
+	scale: number
 ): MapName {
 	const { x, y, w, h } = dot;
-	if (required) return { ...dot, minZoom: 1, outside: true, main: { x, y, w: 0, h: 0 }, rings: [] };
-
 	const dx = (w + 10) / scale,
 		dy = (h + 10) / scale;
 	return {
@@ -467,4 +481,117 @@ export function stationLabel(
 			]
 		]
 	};
+}
+
+type Spot = { x: number; y: number };
+type Box = Spot & { w: number; h: number };
+/** A dot on the screen: its centre and radius, in pixels. */
+export type ScreenDot = Spot & { slug: string; r: number };
+const overlap = (a: Box, b: Box) =>
+	a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const gap = (p: Spot, b: Box) => ({
+	x: Math.max(b.x - p.x, 0, p.x - b.x - b.w),
+	y: Math.max(b.y - p.y, 0, p.y - b.y - b.h)
+});
+const away = (p: Spot, b: Box) => Math.hypot(gap(p, b).x, gap(p, b).y);
+// round a dot: right, left, the corners, above, below; a second ring a little further out
+const SIDES = [
+	[1, 0, 0],
+	[-1, 0, 0.3],
+	[1, -1, 0.8],
+	[1, 1, 0.8],
+	[-1, -1, 1],
+	[-1, 1, 1],
+	[0, -1, 1.2],
+	[0, 1, 1.2]
+] as const;
+
+/** Where the asked and answered stations' names go at a reveal (screen pixels, each the centre of
+ *  its name, in the order given; one with no room is left out): beside its own dot, never nearer
+ *  another named dot than its own, nor plainly nearer any other dot (a meeting's pair aside); off
+ *  every dot, name and `blocked` (the pill, the keys, the caption), inside `view`; the side off
+ *  the tracks first. A long name that finds no room in one line tries two (`sizes[1]`). */
+export function placeStationNames(
+	names: (ScreenDot & { sizes: { w: number; h: number }[] })[],
+	dots: ScreenDot[],
+	tracks: Spot[],
+	view: Box,
+	blocked: Box[]
+) {
+	const named = new Set(names.map((n) => n.slug));
+	const taken: Box[] = [];
+	const out: (Spot & { slug: string; lines: number })[] = [];
+	for (const n of names) {
+		const tries = [false, true].flatMap((loose) =>
+			n.sizes.map((size, i) => ({ size, loose, lines: i + 1 }))
+		);
+		for (const { size, loose, lines } of tries) {
+			const box = besideDot(n, size, loose);
+			if (!box) continue;
+			taken.push(box);
+			out.push({ slug: n.slug, x: box.x + box.w / 2, y: box.y + box.h / 2, lines });
+			break;
+		}
+	}
+	return out;
+
+	// the best free box round the dot; `loose`: other unnamed dots may be as near as its own
+	function besideDot(n: ScreenDot, { w, h }: { w: number; h: number }, loose: boolean) {
+		let best: { box: Box; score: number } | undefined;
+		for (const [ring, extra] of [
+			[0, 0],
+			[1, 6],
+			[2, h + 2]
+		])
+			for (const [dx, dy, preference] of SIDES) {
+				const d = n.r + 3 + extra,
+					corner = dx && dy ? 0.7 : 1;
+				const box = {
+					x: n.x + dx * (d * corner + w / 2) - w / 2,
+					y: n.y + dy * (d * corner + h / 2) - h / 2,
+					w,
+					h
+				};
+				if (
+					box.x < view.x ||
+					box.y < view.y ||
+					box.x + box.w > view.x + view.w ||
+					box.y + box.h > view.y + view.h ||
+					blocked.some((b) => overlap(box, b)) ||
+					taken.some((b) => overlap(box, b))
+				)
+					continue;
+				const own = away(n, box),
+					ownGap = gap(n, box).y,
+					middle = { x: box.x + w / 2, y: box.y + h / 2 },
+					ownMiddle = Math.hypot(n.x - middle.x, n.y - middle.y);
+				let score = preference + ring * 1.5,
+					fair = true;
+				for (const o of dots) {
+					if (o.slug === n.slug) continue;
+					const far = away(o, box),
+						{ x: gx, y: gy } = gap(o, box);
+					// another dot the name could be read as: about as near as its own, on the name's
+					// row by one of its ends, under or over it, or (at a corner) nearer its middle
+					const doubt =
+						far < own + 6 ||
+						(gy <= 3 && gx < 24) ||
+						(gx === 0 && gy < ownGap + 10) ||
+						(!!dx && !!dy && Math.hypot(o.x - middle.x, o.y - middle.y) < ownMiddle);
+					if (!doubt) continue;
+					// a meeting's two dots side by side: the name only nearer its own; any other named
+					// dot never; an unnamed one only when loose, as a doubt
+					const pair = Math.hypot(o.x - n.x, o.y - n.y) < n.r + o.r + 4;
+					if (far < o.r + 1 || (pair ? far <= own : named.has(o.slug) || !loose)) fair = false;
+					else score += 3;
+				}
+				if (!fair) continue;
+				const inside = tracks.filter(
+					(t) => t.x > box.x && t.x < box.x + box.w && t.y > box.y && t.y < box.y + box.h
+				).length;
+				score += Math.min(4, inside * 0.4);
+				if (!best || score < best.score) best = { box, score };
+			}
+		return best?.box;
+	}
 }

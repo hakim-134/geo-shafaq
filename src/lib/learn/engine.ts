@@ -10,18 +10,55 @@ export function shuffled<T>(items: readonly T[], random = Math.random): T[] {
 	return copy;
 }
 
+/** A question's group, by its id: two of one group (a metro meeting asked both ways) are never
+ *  asked one after the other. */
+export type Groups = Readonly<Record<string, string>>;
+
+/** Where `id` can go in `queue` touching none of its group: `at`, else the first later place,
+ *  else the first earlier one; undefined where there is none. `before`: what was asked just
+ *  before the queue's first. */
+function placeApart(queue: readonly string[], id: string, at: number, groups: Groups, before = '') {
+	const group = groups[id];
+	const fits = (k: number) =>
+		!group || (groups[k ? queue[k - 1] : before] !== group && groups[queue[k]] !== group);
+	for (let k = at; k <= queue.length; k++) if (fits(k)) return k;
+	for (let k = 0; k < at; k++) if (fits(k)) return k;
+}
+
+/** As the server orders a race (`apart`): a question that would come right after another of its
+ *  group moves to the first later place where it touches none of them, else the first earlier one. */
+export function apart(queue: readonly string[], groups: Groups = {}) {
+	let out = [...queue];
+	for (let i = 1, moves = 0; i < out.length && moves < out.length ** 2; i++) {
+		const id = out[i];
+		if (!groups[id] || groups[id] !== groups[out[i - 1]]) continue;
+		const rest = out.toSpliced(i, 1);
+		const to = placeApart(rest, id, i + 1, groups);
+		if (to === undefined) continue; // nowhere apart: it stays
+		out = rest.toSpliced(to, 0, id);
+		moves++;
+		i = 0;
+	}
+	return out;
+}
+
 export function startSession<T extends { id: string; known: boolean }>(
 	items: readonly T[],
 	size: number,
 	mode: Mode,
-	random = Math.random
+	random = Math.random,
+	groups: Groups = {}
 ) {
 	const set = shuffled(items.slice(0, size), random);
 	const queue =
 		mode === 'test' ? set : [...set.filter((i) => !i.known), ...set.filter((i) => i.known)];
 	return {
 		mode,
-		queue: queue.map((i) => i.id),
+		groups,
+		queue: apart(
+			queue.map((i) => i.id),
+			groups
+		),
 		size: set.length,
 		rights: 0,
 		ms: 0,
@@ -47,6 +84,7 @@ export function raceSession(
 ): ReturnType<typeof startSession> {
 	return {
 		mode: 'test',
+		groups: {},
 		queue: questions.slice(answered),
 		size: questions.length,
 		rights,
@@ -57,9 +95,14 @@ export function raceSession(
 }
 
 export function answer(session: ReturnType<typeof startSession>, right: boolean, elapsed: number) {
-	const [id, ...queue] = session.queue;
+	const [id, ...rest] = session.queue;
 	if (!id) throw new Error('Session is finished');
-	if (!right && session.mode === 'learn') queue.splice(3, 0, id);
+	// a miss comes back after three others, never right beside another of its group
+	const back = Math.min(3, rest.length);
+	const queue =
+		!right && session.mode === 'learn'
+			? rest.toSpliced(placeApart(rest, id, back, session.groups, id) ?? back, 0, id)
+			: rest;
 	const missed = !right && !session.missed.includes(id) ? [...session.missed, id] : session.missed;
 	return {
 		...session,
