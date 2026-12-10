@@ -3860,7 +3860,8 @@ async function metroRace(browser: Browser, view: View, dir: string) {
 			timeout: 20000
 		});
 		await host.find('.quiz-card');
-		await host.find('.quiz-map svg .metro path');
+		// the wide map (Keng) lifts the stage out of its frame, to the back of the page
+		await host.find('.quiz-map svg .metro path, [data-map-stage] svg .metro path');
 		if (await host.has('.quiz-card .segmented'))
 			problems.push(`${view.name} ${J}: the metro's card offers find or name`);
 		await sleep(1200);
