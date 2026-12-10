@@ -212,6 +212,25 @@ class Player {
 
 	/** A player's tap: a touch on a phone, a click on a laptop. */
 	async tap(el: ElementHandle<Element>) {
+		// the wide map zoomed in on a phone folds the panel to its first row: a tap on that row
+		// brings the panel back first, as a player does
+		const peek = await el.evaluate((e) => {
+			const part = e.closest<HTMLElement>('[data-folding]');
+			if (!part || !document.documentElement.classList.contains('map-folded')) return null;
+			// the part's own row, or (a part folded away whole) the row of its panel's peek
+			const to =
+				part.dataset.foldTo ||
+				[...document.querySelectorAll<HTMLElement>('[data-folding]')]
+					.map((f) => f.dataset.foldTo)
+					.find(Boolean);
+			if (!to) return null;
+			const r = JSON.parse(to) as { x: number; y: number; w: number; h: number };
+			return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+		});
+		if (peek) {
+			await this.tapAt(peek.x, peek.y);
+			await sleep(400);
+		}
 		// to the middle of the screen: at an edge the fixed tab bar or keys would take the tap
 		await el.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'nearest' }));
 		const box = await el.boundingBox();
@@ -3443,6 +3462,10 @@ async function metro(browser: Browser, view: View, dir: string) {
 			throw new Error('Expected station names on the metro card');
 		await shot('metro-card');
 		await pickStation('metro-paxtakor');
+		// a tapped station frames itself: the camera moved by itself, so the card stays where it
+		// was (the wide map folds it only for the player's own pinch or drag)
+		if (await p.page.evaluate(() => document.documentElement.classList.contains('map-folded')))
+			throw new Error('a tap on a station folded the card');
 		const paxtakorLine = drawing.lines.find((l) =>
 			l.stations.some((s) => s.slug === 'metro-paxtakor')
 		)!;
@@ -3593,7 +3616,8 @@ async function metro(browser: Browser, view: View, dir: string) {
 			await p.find(card(step));
 			if (gold) {
 				await sleep(600);
-				await known('.atlas', 'card');
+				// the card's map: in its box, or (the wide map) on the stage under the page
+				await known(':is(.atlas, [data-map-stage])', 'card');
 				await shot(`${step}-card-known`);
 			}
 		}
@@ -4060,14 +4084,26 @@ async function wide(browser: Browser, view: View, dir: string) {
 	const state = () =>
 		p.page.evaluate(() => {
 			const stage = document.querySelector('[data-map-stage]');
+			// a folded panel (Keng on a phone, zoomed in) shows only its first row
 			const keys = [...document.querySelectorAll('button, a[href], .panel, nav')]
+				.filter((e) => !e.closest('[data-folding]'))
 				.map((e) => e.getBoundingClientRect())
+				.concat(
+					[...document.querySelectorAll<HTMLElement>('[data-folding]')]
+						.map((e) => e.dataset.foldTo)
+						.filter((to): to is string => !!to)
+						.map((to) => {
+							const r = JSON.parse(to) as { x: number; y: number; w: number; h: number };
+							return new DOMRect(r.x, r.y, r.w, r.h);
+						})
+				)
 				.filter((r) => r.width && r.height);
 			const names = [...document.querySelectorAll('svg.names text')].map((t) =>
 				t.getBoundingClientRect()
 			);
 			return {
 				spread: stage?.parentElement === document.body,
+				folded: document.documentElement.classList.contains('map-folded'),
 				names: names.length,
 				// a name under a key or a panel (the soft margin aside)
 				covered: names.filter((n) =>
@@ -4116,12 +4152,17 @@ async function wide(browser: Browser, view: View, dir: string) {
 		await p.shot('wide', name);
 		shots[name] = steps.at(-1)!.file;
 	}
+	// Keng on a phone folds the panel under a zoomed-in map; never a quiz's, nor on a laptop
+	const folds = (way: string, name: string) => way === 'wide' && view.phone && name !== 'quiz';
 	async function zoomedShot(way: string, name: string) {
 		await zoomIn();
 		if (!(await zoomed())) fail(`${way} ${name}: the map did not zoom in`);
+		await sleep(300); // the panel's slide
 		const s = await state();
 		if (s.spread !== (way === 'wide'))
 			fail(`${way} ${name}: the map is ${s.spread ? '' : 'not '}on the whole screen`);
+		if (s.folded !== folds(way, name))
+			fail(`${way} ${name}: zoomed in, the panel is ${s.folded ? '' : 'not '}folded`);
 		if (s.covered) note(`${way} ${name}: ${s.covered} name(s) under a key or a panel`);
 		await shot(`${way}-${name}-zoomed`);
 		return s;
@@ -4204,6 +4245,21 @@ async function wide(browser: Browser, view: View, dir: string) {
 				await shot('wide-mahallas-land-tap');
 			} else if (!view.phone) fail('zoomed in on a laptop, no land outside the frame');
 		}
+		// the folded card's peek: a tap brings the card back up, the map stays zoomed in
+		if (folds(way, 'mahallas')) {
+			const peek = await p.page.evaluate(() => {
+				const to = document.querySelector<HTMLElement>('[data-folding]')?.dataset.foldTo;
+				const r = to ? (JSON.parse(to) as { x: number; y: number; w: number; h: number }) : null;
+				return r && { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+			});
+			if (!peek) fail('the folded card shows no peek row');
+			await p.tapAt(peek!.x, peek!.y);
+			await sleep(500);
+			const after = await state();
+			if (after.folded) fail('a tap on the peek left the card folded');
+			if (!(await zoomed())) fail('a tap on the peek zoomed the map out');
+			await shot('wide-mahallas-peek');
+		}
 		// a key on the card: the page's, never the map's
 		await p.tap(await p.findText(/^mavzelar$/i));
 		await p.page.waitForFunction(
@@ -4216,9 +4272,13 @@ async function wide(browser: Browser, view: View, dir: string) {
 		await p.tap(await p.findText(/^mahallalar$/i));
 		await sleep(1200);
 		await zoomIn();
-		// "−": back to rest, as before the pinch
+		await sleep(300);
+		if ((await state()).folded !== folds(way, 'mahallas'))
+			fail(`${way}: zoomed in again, the card did not fold again`);
+		// "−": back to rest, as before the pinch, the card up
 		await p.tap(await p.find('button.zoom'));
 		await sleep(4500); // the glide home, and a tapped place's caption gone
+		if ((await state()).folded) fail(`${way}: back at rest, the card is still folded`);
 		await shot(`${way}-mahallas-back`);
 		const back = await apart(shots[`${way}-mahallas-rest`], shots[`${way}-mahallas-back`]);
 		if (back > 0.001)

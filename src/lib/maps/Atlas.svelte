@@ -5,6 +5,7 @@
 
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { fade } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { fitName, visibleNames, type Camera, type Rect, type MapName } from './names.js';
@@ -39,6 +40,7 @@
 		fogMask,
 		type Box
 	} from './wide.js';
+	import { foldPage } from './fold.js';
 
 	// The shared atlas for Play, Friends and Learn. Browsing opens parts in place and selects
 	// leaves. The city is reached through its region. Quizzes keep the administrative areas
@@ -474,9 +476,11 @@
 			if (!same(rects, pageRects)) pageRects = rects;
 			measured = true;
 		}
-		function schedule() {
-			if (queued || timer) return;
-			const wait = last + 120 - performance.now();
+		function schedule(now = false) {
+			if (queued || (timer && !now)) return;
+			clearTimeout(timer);
+			timer = undefined;
+			const wait = now ? 0 : last + 120 - performance.now();
 			if (wait <= 0) queued = requestAnimationFrame(measure);
 			else
 				timer = setTimeout(() => {
@@ -496,31 +500,58 @@
 			attributes: true,
 			attributeFilter: ['class', 'hidden', 'open', 'disabled', 'inert', 'aria-hidden', 'aria-busy']
 		});
-		const sizes = new ResizeObserver(schedule);
+		const sizes = new ResizeObserver(() => schedule());
 		sizes.observe(mapEl);
 		sizes.observe(document.body);
 		const listen = { capture: true, passive: true };
-		addEventListener('resize', schedule);
-		addEventListener('scroll', schedule, listen);
-		document.addEventListener('transitionend', schedule, listen);
-		document.addEventListener('animationend', schedule, listen);
-		document.fonts.addEventListener('loadingdone', schedule);
+		const later = () => schedule();
+		addEventListener('resize', later);
+		addEventListener('scroll', later, listen);
+		document.addEventListener('transitionend', later, listen);
+		document.addEventListener('animationend', later, listen);
+		document.fonts.addEventListener('loadingdone', later);
+		remeasure = () => schedule(true);
 		schedule();
 		return () => {
+			remeasure = () => {};
 			cancelAnimationFrame(queued);
 			clearTimeout(timer);
 			changes.disconnect();
 			sizes.disconnect();
-			removeEventListener('resize', schedule);
-			removeEventListener('scroll', schedule, listen);
-			document.removeEventListener('transitionend', schedule, listen);
-			document.removeEventListener('animationend', schedule, listen);
-			document.fonts.removeEventListener('loadingdone', schedule);
+			removeEventListener('resize', later);
+			removeEventListener('scroll', later, listen);
+			document.removeEventListener('transitionend', later, listen);
+			document.removeEventListener('animationend', later, listen);
+			document.fonts.removeEventListener('loadingdone', later);
 		};
 	});
 	const isZoomed = (at: Camera) => at.k > home.k * (browse ? 1 : 1.02);
 	const zoomed = $derived(isZoomed(camera));
 	const out = $derived(wideOn && zoomed); // the wide map, zoomed in: out of its frame
+	// The wide map on a phone, zoomed in by the player's own hands (a pinch, the wheel, a drag;
+	// never a camera that moves by itself to frame a tapped place): the panel under the map (marked
+	// `data-fold` by its page) folds down to its first row; a tap on that row lifts it until the
+	// hands move the map again; back at rest it is up. Never in a quiz, a race or a round: they
+	// mark nothing.
+	const narrow = new MediaQuery('max-width: 960px');
+	let byHand = $state(false),
+		lifted = $state(false);
+	const folding = $derived(out && browse && narrow.current && byHand && !lifted);
+	let remeasure = () => {};
+	$effect(() => {
+		if (out) return;
+		byHand = false;
+		lifted = false;
+	});
+	$effect(() => {
+		if (!folding) return;
+		const unfold = untrack(() => foldPage(mapEl, () => (lifted = true)));
+		remeasure();
+		return () => {
+			unfold?.();
+			remeasure();
+		};
+	});
 	const screen = (p: Point) => ({ x: p.x * camera.k + camera.x, y: p.y * camera.k + camera.y });
 	const onScreen = (r: Rect): Rect => ({
 		x: r.x * camera.k + camera.x,
@@ -675,21 +706,28 @@
 			return r ? [{ ...r, name: s.name, end: s.end, rise: s.rise, dot: s }] : [];
 		});
 	});
-	// the map's own keys over the land (the back square, "−", the source), in the frame's pixels
-	const ownKeys = $derived.by((): Box[] => {
+	// the map's own keys over the land (the back square, "−"), in the frame's pixels; and its
+	// source line, which on the wide map zoomed in wears a capsule of its own instead of a fog
+	const mapKeys = $derived.by((): Box[] => {
 		const rects: Box[] = [];
 		if (back) rects.push({ x: inset + 6, y: 6, w: 52, h: 52, r: 18 });
 		if (zoomed && zoomKey)
 			rects.push({ x: width - inset - 56, y: browse ? 12 : height - 56, w: 44, h: 44, r: 22 });
-		if ((area.credit || metro) && browse)
-			rects.push({
-				x: width - inset - 8 - creditWidth,
-				y: height - 8 - creditHeight,
-				w: creditWidth,
-				h: creditHeight
-			});
 		return rects;
 	});
+	const ownKeys = $derived(
+		(area.credit || metro) && browse
+			? [
+					...mapKeys,
+					{
+						x: width - inset - 8 - creditWidth,
+						y: height - 8 - creditHeight,
+						w: creditWidth,
+						h: creditHeight
+					}
+				]
+			: mapKeys
+	);
 	const obstacles = $derived.by(() => {
 		const rects: Rect[] = [];
 		if (namesOut)
@@ -904,7 +942,7 @@
 	});
 	const resting = $derived(settled === camera);
 	const ownAt = $derived.by(() => {
-		const rects = [...ownKeys];
+		const rects = [...mapKeys];
 		if (resting && bubble && caption && anchor)
 			rects.push({
 				x: bubble.x - captionWidth / 2,
@@ -1006,6 +1044,9 @@
 			y = clampAxis(y, down, limit.y, limit.y + limit.h, k);
 		}
 		camera = { k, x, y };
+		// the player's own hands moved the map in: the panel under it may fold (again)
+		byHand = true;
+		lifted = false;
 	}
 	function pointerDown(e: PointerEvent) {
 		if (e.button !== 0) return;
@@ -1503,6 +1544,7 @@
 		<!-- KADASTR: the source at the tab map's corner; a quiz shows it under its question. -->
 		{#if (area.credit || metro) && browse}<div
 				class="credit"
+				class:cap={out}
 				bind:clientWidth={creditWidth}
 				bind:clientHeight={creditHeight}
 			>
@@ -1524,6 +1566,12 @@
 		right: calc(var(--fit-inset) + 8px);
 		bottom: 8px;
 		line-height: 1;
+	}
+	/* the wide map zoomed in: the source line on the land in a small capsule of its own */
+	.credit.cap {
+		padding: 3px 9px 4px;
+		border-radius: 999px;
+		box-shadow: inset 0 0 0 1px var(--cap-line);
 	}
 	.osm {
 		color: var(--on-ground-3);
@@ -1602,6 +1650,27 @@
 	@media (max-width: 960px) {
 		.stage.wide.browse > svg:not(.names) {
 			--fade-x: 0px;
+		}
+	}
+	/* the wide map's fold (fold.ts): the panel's parts slide down, cut to the first row; while a
+	   part is folding the page round it cannot scroll (the slid part would make it) */
+	:global(html.map-wide [data-folding]) {
+		transform: none;
+		clip-path: var(--fold-open);
+		transition:
+			transform 0.2s var(--out),
+			clip-path 0.2s var(--out);
+	}
+	:global(html.map-wide.map-folded [data-folding]) {
+		transform: translateY(var(--fold-y));
+		clip-path: var(--fold-cut);
+	}
+	:global(.content:has([data-folding])) {
+		overflow: clip;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		:global(html.map-wide [data-folding]) {
+			transition: none;
 		}
 	}
 	/* the page's wrappers round its text and keys let a tap through to the wide map under them */

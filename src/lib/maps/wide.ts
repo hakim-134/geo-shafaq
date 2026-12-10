@@ -194,7 +194,10 @@ export function pageUI(roots: Element[], screen: Rect, own?: Element): Box[] {
 			const c = seen && !mine && clip(r, to);
 			if (c) rects.push(c);
 		};
+		// a folding part of a panel (fold.ts): the box it is sliding to, or back from
+		const folding = el instanceof HTMLElement && el.hasAttribute('data-folding');
 		if (
+			folding ||
 			el.matches(INTERACTIVE) ||
 			GRAPHIC.has(el.tagName) ||
 			(s.display !== 'contents' && painted(s)) ||
@@ -202,6 +205,13 @@ export function pageUI(roots: Element[], screen: Rect, own?: Element): Box[] {
 		) {
 			mark(el, false);
 			for (const inner of el.querySelectorAll(`[${THROUGH}]`)) inner.removeAttribute(THROUGH);
+			if (folding) {
+				const at = document.documentElement.classList.contains('map-folded')
+					? el.dataset.foldTo
+					: el.dataset.foldFrom;
+				if (at) add(JSON.parse(at) as Box);
+				return;
+			}
 			const b = box(el.getBoundingClientRect());
 			add({ ...b, r: radius(s, b) });
 			return;

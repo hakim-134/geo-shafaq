@@ -164,7 +164,8 @@
 				</div>
 			</section>
 
-			<div class="details page-scroll">
+			<!-- data-fold: the wide map, zoomed in on a phone, folds the list to its first row -->
+			<div class="details page-scroll" data-fold>
 				<!-- up to three numbers: one at 0 has no cell, none at all before the first game -->
 				{#if profile.stats.games || profile.stats.best || profile.stats.perfect}
 					<div class="stats">

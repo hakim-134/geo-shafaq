@@ -352,7 +352,7 @@
 
 <!-- Both headers occupy the same grid cell, sized by the taller of the country and the picks. -->
 {#if mode}
-	<header class="picker-place country" class:concealed={!countryOnly}>
+	<header class="picker-place country" class:concealed={!countryOnly} data-fold-peek>
 		<span class="pic" aria-hidden="true">
 			{#if countryOnly}<PlaceInParent place={COUNTRY} />{/if}
 		</span>
@@ -365,7 +365,7 @@
 {/if}
 
 {#if picks.length}
-	<header class="picker-place" class:shared class:concealed={countryOnly}>
+	<header class="picker-place" class:shared class:concealed={countryOnly} data-fold-peek>
 		{#if picks.length > 1}
 			<ul class="picks">
 				{#each picks as p (p.map)}

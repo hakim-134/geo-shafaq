@@ -869,7 +869,8 @@
 {:else if st.phase === 'lobby'}
 	<div class="map-page lobby-page">
 		<div class="lobby-top"><GameBar /></div>
-		<main class="lobby">
+		<!-- data-fold: the wide map, zoomed in on a phone, folds what is under the map to its first row -->
+		<main class="lobby" data-fold>
 			{#if st.duel}
 				<!-- a duel (P1111 5.1): two seats facing each other, VS between them -->
 				<DuelSeats

@@ -261,8 +261,10 @@
 					{t('err_network')} <button class="chip" onclick={() => retry++}>{t('retry')}</button>
 				</p>
 			{:else if quiz && area}
+				<!-- data-fold: the wide map, zoomed in on a phone, folds the card to its title -->
 				<section
 					class="panel card"
+					data-fold
 					inert={card?.id !== quiz.card.id}
 					aria-busy={card?.id !== quiz.card.id}
 				>
@@ -316,7 +318,7 @@
 									>{/each}
 							</div>{/if}
 						{#if metro}
-							<div class="metro-steps">
+							<div class="metro-steps" data-fold-peek>
 								<div class="step-title">
 									<button
 										class="icon-btn"

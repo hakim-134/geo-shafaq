@@ -203,7 +203,8 @@
 <div class="map-page home">
 	<GameBar />
 
-	<main class="grid">
+	<!-- data-fold: the wide map, zoomed in on a phone, folds what is under the map to its first row -->
+	<main class="grid" data-fold>
 		<p class="greet">
 			{t(greeting())}{#if me}, <b>{me.user.name}</b>{:else}!{/if}
 		</p>
