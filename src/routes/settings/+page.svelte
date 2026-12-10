@@ -1,14 +1,15 @@
 <script lang="ts">
 	// The player's own preferences, each choice shown as what it looks like: the words in each
 	// language, a small screen in light and dark, the three compasses turning over a street,
-	// the three map looks, the sound (it plays when turned on), the first game's finger. Each
-	// takes effect at once.
+	// the map in its box or to the screen's edges, the three map looks, the sound (it plays when
+	// turned on), the first game's finger. Each takes effect at once.
 	import SubPage from '#lib/components/SubPage.svelte';
 	import ChoiceTiles from '#lib/components/ChoiceTiles.svelte';
 	import { i18n, langs, setLang, t, type Lang } from '#lib/i18n/index.svelte.js';
 	import { theme, setTheme } from '#lib/theme.svelte.js';
 	import { compass, MNEMONIC } from '#lib/compass.svelte.js';
 	import { LAYERS, savedLayer, saveLayer, type Layer } from '#lib/map/map.js';
+	import { mapWide, setMapWide } from '#lib/map-wide.svelte.js';
 	import { load, save } from '#lib/storage.js';
 	import { showToast } from '#lib/toast.svelte.js';
 
@@ -90,6 +91,64 @@
 			<h2 class="section-title">{t('compass')}</h2>
 			<ChoiceTiles kind="compass" />
 			<p class="note">{t(`compassNote_${compass.style}`, MNEMONIC)}</p>
+		</section>
+
+		<section>
+			<h2 class="section-title">{t('mapWay')}</h2>
+			<div class="tiles two">
+				{#each ['usual', 'wide'] as const as way (way)}
+					<button
+						class="tile"
+						aria-pressed={mapWide.on === (way === 'wide')}
+						onclick={() => setMapWide(way)}
+					>
+						<!-- a tiny O‘rganish zoomed in, the whole of it on the ground: the land in its box, or
+						     running past the tile's edges round the title, two floating keys and the card -->
+						<span class="pic way-pic" aria-hidden="true">
+							<svg class="way" viewBox="0 0 120 84" overflow="visible">
+								{#if way === 'usual'}<clipPath id="way-box"
+										><rect x="8" y="17" width="104" height="40" rx="5" /></clipPath
+									>{/if}
+								<g clip-path={way === 'usual' ? 'url(#way-box)' : undefined}>
+									<g
+										class="land"
+										transform="translate(60 {way === 'usual' ? 37 : 40}) scale({way === 'usual'
+											? 2.3
+											: 3.6}) translate(-55 -47)"
+									>
+										<path
+											d="M20 39 36 37l9 6 13 2 9 4 10-2 6 4 13-3-3 6-11 1-6 6-6-3-6 5-9-5-11-4-7-4-8 2-6-3z"
+										/>
+										<path class="seam" d="M45 43l-3 12M58 45l2 9-4 4M67 49l-2 8M77 47l1 7" />
+									</g>
+								</g>
+								{#if way === 'usual'}<rect
+										class="frame"
+										x="8"
+										y="17"
+										width="104"
+										height="40"
+										rx="5"
+									/>{:else}
+									<!-- the ground round what floats on the land -->
+									<rect class="halo" x="4" y="2" width="34" height="13" rx="6" />
+									<circle class="halo" cx="17" cy="27" r="9.5" />
+									<circle class="halo" cx="103" cy="27" r="9.5" />
+									<rect class="halo" x="4" y="57" width="112" height="30" rx="8" />
+									<circle class="fab" cx="17" cy="27" r="6" />
+									<circle class="fab" cx="103" cy="27" r="6" />
+									<path class="minus" d="M100 27h6" />
+								{/if}
+								<rect class="title" x="8" y="6" width="26" height="5" rx="2" />
+								<rect class="card" x="8" y="61" width="104" height="23" rx="4" />
+								<rect class="go" x="14" y="69" width="48" height="8" rx="3" />
+							</svg>
+						</span>
+						<span class="name">{t(way === 'wide' ? 'mapWide' : 'mapUsual')}</span>
+					</button>
+				{/each}
+			</div>
+			<p class="note">{t(mapWide.on ? 'mapNote_wide' : 'mapNote_usual')}</p>
 		</section>
 
 		<section>
@@ -307,6 +366,54 @@
 	.mapthumb {
 		width: 100%;
 		height: 100%;
+	}
+	/* the map's two ways: a tiny screen on the page's own ground, by day and by night */
+	.way-pic {
+		height: 96px;
+		background: linear-gradient(180deg, var(--ground-top), var(--ground-bot));
+	}
+	.way {
+		width: 100%;
+		height: 100%;
+	}
+	.way .land path {
+		fill: var(--tile-a);
+		stroke: var(--seam);
+		stroke-width: 0.9;
+		stroke-linejoin: round;
+		vector-effect: non-scaling-stroke;
+	}
+	.way .land .seam {
+		fill: none;
+	}
+	.way .frame {
+		fill: none;
+		stroke: var(--ground-line);
+		stroke-width: 1;
+	}
+	.way .title {
+		fill: var(--on-ground);
+	}
+	.way .halo {
+		fill: var(--ground-top);
+		opacity: 0.8;
+		filter: blur(1.5px);
+	}
+	.way .fab {
+		fill: var(--panel);
+		stroke: var(--panel-lip);
+		stroke-width: 1.2;
+	}
+	.way .minus {
+		stroke: var(--ink);
+		stroke-width: 1.6;
+		stroke-linecap: round;
+	}
+	.way .card {
+		fill: var(--panel);
+	}
+	.way .go {
+		fill: var(--key);
 	}
 
 	.tips {

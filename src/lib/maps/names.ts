@@ -156,12 +156,13 @@ export function fitName(
 	}
 }
 
+// `screen` is where names may go, in the map's pixels: its box, or the whole screen round it
+// (the wide map, zoomed in).
 export function visibleNames(
 	names: MapName[],
 	at: Camera,
 	homeScale: number,
-	width: number,
-	height: number,
+	screen: Rect,
 	obstacles: Rect[],
 	relocate = true
 ) {
@@ -172,7 +173,7 @@ export function visibleNames(
 		w: r.w / at.k,
 		h: r.h / at.k
 	});
-	const view = toMap({ x: 4, y: 4, w: width - 8, h: height - 8 });
+	const view = toMap({ x: screen.x + 4, y: screen.y + 4, w: screen.w - 8, h: screen.h - 8 });
 	const occupied = obstacles.map(toMap);
 	const placed: MapName[] = [];
 	const fallback: MapName[] = [];

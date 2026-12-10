@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { fitName, visibleNames, type MapName } from './names.js';
 
+const box = (w: number, h: number) => ({ x: 0, y: 0, w, h });
+
 function rectangle(x: number, y: number, w: number, h: number): [number, number][] {
 	return [
 		[x, y],
@@ -72,9 +74,9 @@ it('places names in priority order after checking scale, viewport, controls and 
 		label('small', 50, 2)
 	];
 	expect(
-		visibleNames(labels, { k: 1, x: 0, y: 0 }, 1, 100, 100, [{ x: 65, y: 25, w: 20, h: 20 }])
+		visibleNames(labels, { k: 1, x: 0, y: 0 }, 1, box(100, 100), [{ x: 65, y: 25, w: 20, h: 20 }])
 	).toEqual([labels[0]]);
-	expect(visibleNames(labels, { k: 2, x: -30, y: 0 }, 1, 100, 100, [])).toEqual([
+	expect(visibleNames(labels, { k: 2, x: -30, y: 0 }, 1, box(100, 100), [])).toEqual([
 		labels[0],
 		labels[4]
 	]);
@@ -92,7 +94,7 @@ it('anchors a cropped place at the middle of its visible land in map coordinates
 		main,
 		rings: [outer]
 	};
-	const place = (x: number) => visibleNames([name], { k: 2, x, y: 0 }, 1, 100, 160, []);
+	const place = (x: number) => visibleNames([name], { k: 2, x, y: 0 }, 1, box(100, 160), []);
 	expect(place(0)).toEqual([name]);
 	// The fixed anchor projects to −50 px. The visible land runs from 4 to 96 px.
 	expect(place(-110)).toEqual([{ ...name, x: 80, y: 40 }]);
@@ -116,7 +118,7 @@ it('gives fixed anchors first choice, then fits around occupied boxes and holes'
 	const obstacle = { x: 60, y: 20, w: 36, h: 14 };
 	// The fixed label and obstacle cover the right side. The nearest space on the left
 	// would cross the hole, so the fallback sits between the hole and the view margin.
-	expect(visibleNames([big, fixed], { k: 1, x: -100, y: 0 }, 1, 100, 60, [obstacle])).toEqual([
+	expect(visibleNames([big, fixed], { k: 1, x: -100, y: 0 }, 1, box(100, 60), [obstacle])).toEqual([
 		fixed,
 		{ ...big, x: 114 }
 	]);
@@ -146,11 +148,11 @@ it('keeps the home name over a small outline and reserves room around it at ever
 	};
 	const labels = [home, neighbor];
 	const at = { x: 0, y: 0, k: 1 };
-	expect(visibleNames(labels, at, 1, 120, 100, [])).toEqual([home]);
-	expect(visibleNames(labels, { ...at, k: 4 }, 1, 400, 300, [])).toEqual(labels);
+	expect(visibleNames(labels, at, 1, box(120, 100), [])).toEqual([home]);
+	expect(visibleNames(labels, { ...at, k: 4 }, 1, box(400, 300), [])).toEqual(labels);
 	// A control over the outline pushes the label just beside it.
-	expect(visibleNames([home], at, 1, 120, 100, [{ x: 45, y: 30, w: 10, h: 20 }])).toEqual([
+	expect(visibleNames([home], at, 1, box(120, 100), [{ x: 45, y: 30, w: 10, h: 20 }])).toEqual([
 		{ ...home, y: 23 }
 	]);
-	expect(visibleNames([home], { ...at, x: -100 }, 1, 120, 100, [])).toEqual([]);
+	expect(visibleNames([home], { ...at, x: -100 }, 1, box(120, 100), [])).toEqual([]);
 });

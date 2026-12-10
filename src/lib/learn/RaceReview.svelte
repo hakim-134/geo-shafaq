@@ -265,6 +265,7 @@
 										parts={reviewParts(base, ready)}
 										pill={false}
 										zoomKey={false}
+										wideMap={false}
 										foot={12}
 										correct={part}
 										wrongs={parentPicks}
@@ -285,12 +286,14 @@
 											)}
 											pill={false}
 											zoomKey={false}
+											wideMap={false}
 											foot={12}
 										/>{:else}<Atlas
 											{area}
 											parts={reviewParts(area, ready)}
 											pill={false}
 											zoomKey={false}
+											wideMap={false}
 											foot={12}
 											correct={line ? '' : q.target}
 											wrongs={line ? [] : picks.filter((p) => !parentPicks.includes(p))}

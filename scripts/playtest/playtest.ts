@@ -21,7 +21,12 @@
 // Do‘stlar, a friend comes by the link, rounds until a health is gone: the bars, the 15 s clock, the
 // hit band, one round the friend skips, the end on both phones, a round row, "Yana duel"),
 // strangers (two accounts choose "Duel" on O‘yin → "O‘ynash", they find each other, duel to
-// the end, both ratings move, Profil's row and the table; then one searches for a rated opponent alone).
+// the end, both ratings move, Profil's row and the table; then one searches for a rated opponent alone),
+// wide (P1209 2.1, the wide map's try: Mirzo Ulug‘bek's mahallas, a quiz, the metro, O‘yin,
+// Do‘stlar and Profil, each at rest and zoomed in, "Odatiy" then "Keng" for one guest; at rest
+// the two must look the same; zoomed in, Keng runs the land to the screen's edges).
+//
+// --wide usual|wide sets Sozlamalar → Xarita for every journey (the branch's own default is Keng).
 //
 // Chrome runs headless with --disable-gpu (local.md §3) and a throwaway profile deleted at the
 // end, so the demo switch never reaches the owner's own Chrome. Screenshots, steps.json (the
@@ -31,7 +36,7 @@
 // sees first (text, role), by class only where there is no text.
 
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -42,6 +47,7 @@ const { values: args } = parseArgs({
 		url: { type: 'string', default: 'http://localhost:8130' },
 		out: { type: 'string', default: 'scripts/playtest/out' },
 		views: { type: 'string', default: 'phone-light,phone-dark,laptop,laptop-dark' },
+		wide: { type: 'string', default: '' }, // usual | wide: the map's way (Sozlamalar → Xarita)
 		only: {
 			type: 'string',
 			default:
@@ -63,7 +69,15 @@ const VIEWS: Record<string, View> = {
 	'phone-light': { name: 'phone-light', width: 390, height: 844, phone: true, dark: false },
 	'phone-dark': { name: 'phone-dark', width: 390, height: 844, phone: true, dark: true },
 	laptop: { name: 'laptop', width: 1366, height: 800, phone: false, dark: false },
-	'laptop-dark': { name: 'laptop-dark', width: 1366, height: 800, phone: false, dark: true }
+	'laptop-dark': { name: 'laptop-dark', width: 1366, height: 800, phone: false, dark: true },
+	'laptop-1440': { name: 'laptop-1440', width: 1440, height: 900, phone: false, dark: false },
+	'laptop-1440-dark': {
+		name: 'laptop-1440-dark',
+		width: 1440,
+		height: 900,
+		phone: false,
+		dark: true
+	}
 };
 
 const PHONE_UA =
@@ -129,7 +143,12 @@ class Player {
 			{ name: 'prefers-color-scheme', value: v.dark ? 'dark' : 'light' }
 		]);
 		// demo panoramas, the theme; set once, so the game's own changes stay
-		const init = { sg_test_providers: 'demo', sg_theme: v.dark ? 'dark' : 'light', ...storage };
+		const init: Record<string, string> = {
+			sg_test_providers: 'demo',
+			sg_theme: v.dark ? 'dark' : 'light',
+			...(args.wide ? { sg_map_wide: args.wide } : {}),
+			...storage
+		};
 		await this.page.evaluateOnNewDocument((kv: Record<string, string>) => {
 			for (const [k, val] of Object.entries(kv))
 				if (localStorage.getItem(k) === null) localStorage.setItem(k, val);
@@ -3337,7 +3356,8 @@ async function metro(browser: Browser, view: View, dir: string) {
 			let last = '';
 			for (let k = 0; k < 20; k++) {
 				const now = await p.page
-					.$eval('svg g[transform^="translate"]', (e) => e.getAttribute('transform'))
+					// the camera's group (the wide map wraps the drawing in a plain translate first)
+					.$eval('svg g[transform*="scale"]', (e) => e.getAttribute('transform'))
 					.catch(() => '');
 				if (now && now === last) break;
 				last = now ?? '';
@@ -3860,6 +3880,273 @@ async function metroRace(browser: Browser, view: View, dir: string) {
 	}
 }
 
+// P1209 2.1, the wide map's try. One guest sees each map at rest and zoomed in, first "Odatiy"
+// (the map in its box), then "Keng" (zoomed in, to the screen's edges, under the page). At rest
+// the two must look the same (a few pixels of text smoothing aside); zoomed in, Keng's land
+// must leave the frame, its names never under a key, a key still the page's and the land outside
+// the frame the map's; "−" brings back the rest. KADASTR: the district's mahallas.
+async function wide(browser: Browser, view: View, dir: string) {
+	const p = new Player(view, 'wide', dir);
+	await p.open(browser);
+	// Each screen in a new tab of the same guest: after a page's own pinch and a page change,
+	// headless Chrome lets no more touches through to the next page. These maps are the game's own:
+	// no Yandex.
+	async function tab() {
+		const old = p.page;
+		const page = await old.browserContext().newPage();
+		await page.setViewport(old.viewport()!);
+		if (view.phone) await page.setUserAgent({ userAgent: PHONE_UA });
+		await page.emulateMediaFeatures([
+			{ name: 'prefers-color-scheme', value: view.dark ? 'dark' : 'light' }
+		]);
+		await page.setRequestInterception(true);
+		page.on('request', (r) => {
+			if (/(^|\.)(yandex|yastatic|yandexcloud)\./i.test(new URL(r.url()).hostname))
+				return r.abort();
+			return r.continue();
+		});
+		page.on('pageerror', (e) => problems.push(`${view.name} wide: page error: ${e}`));
+		// the same quiz questions in both ways, so the two rest pictures can be compared
+		await page.evaluateOnNewDocument(() => {
+			let seed = 7;
+			Math.random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+		});
+		p.page = page;
+		await old.close();
+	}
+	const fail = (why: string) => {
+		throw new Error(why);
+	};
+	const note = (why: string) => problems.push(`${view.name} wide: ${why}`);
+	const frame = () =>
+		p.page.$eval('.map', (el) => {
+			const r = el.getBoundingClientRect();
+			return { x: r.left, y: r.top, w: r.width, h: r.height };
+		});
+	// pinched in on a phone (two fingers, 3×), the wheel on a laptop, round the frame's middle;
+	// again if a glide or the page's own touch swallowed it
+	async function zoomIn() {
+		for (let attempt = 0; attempt < 3 && !(await p.has('button.zoom')); attempt++) {
+			await sleep(500);
+			const f = await frame();
+			const x = f.x + f.w / 2,
+				y = f.y + f.h / 2;
+			if (view.phone) {
+				const cdp = await p.page.createCDPSession();
+				const at = (d: number) => [
+					{ x: x - d, y, id: 10 },
+					{ x: x + d, y, id: 11 }
+				];
+				await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(30) });
+				for (let i = 1; i <= 15; i++) {
+					await cdp.send('Input.dispatchTouchEvent', {
+						type: 'touchMove',
+						touchPoints: at(30 + i * 4)
+					});
+					await sleep(16);
+				}
+				await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+				await cdp.detach();
+			} else {
+				await p.page.mouse.move(x, y);
+				for (let i = 0; i < 6; i++) {
+					await p.page.mouse.wheel({ deltaY: -100 });
+					await sleep(40);
+				}
+			}
+			await sleep(1200); // the names fade in once the fingers stop
+		}
+	}
+	const zoomed = () => p.has('button.zoom');
+	const state = () =>
+		p.page.evaluate(() => {
+			const stage = document.querySelector('[data-map-stage]');
+			const keys = [...document.querySelectorAll('button, a[href], .panel, nav')]
+				.map((e) => e.getBoundingClientRect())
+				.filter((r) => r.width && r.height);
+			const names = [...document.querySelectorAll('svg.names text')].map((t) =>
+				t.getBoundingClientRect()
+			);
+			return {
+				spread: stage?.parentElement === document.body,
+				names: names.length,
+				// a name under a key or a panel (the soft margin aside)
+				covered: names.filter((n) =>
+					keys.some(
+						(k) => n.left < k.right && k.left < n.right && n.top < k.bottom && k.top < n.bottom
+					)
+				).length
+			};
+		});
+	// two pictures of the same screen: the pixels apart by more than smoothing (out of 255 a channel)
+	async function apart(a: string, b: string) {
+		const read = (f: string) => readFile(join(dir, f), 'base64');
+		return p.page.evaluate(
+			async (one: string, two: string) => {
+				const pixels = async (data: string) => {
+					const img = new Image();
+					img.src = 'data:image/png;base64,' + data;
+					await img.decode();
+					const c = document.createElement('canvas');
+					c.width = img.width;
+					c.height = img.height;
+					const g = c.getContext('2d')!;
+					g.drawImage(img, 0, 0);
+					return g.getImageData(0, 0, c.width, c.height).data;
+				};
+				const [x, y] = await Promise.all([pixels(one), pixels(two)]);
+				let n = 0;
+				for (let i = 0; i < x.length; i += 4)
+					if (
+						Math.max(
+							Math.abs(x[i] - y[i]),
+							Math.abs(x[i + 1] - y[i + 1]),
+							Math.abs(x[i + 2] - y[i + 2])
+						) > 60
+					)
+						n++;
+				return n / (x.length / 4);
+			},
+			await read(a),
+			await read(b)
+		);
+	}
+	const shots: Record<string, string> = {};
+	async function shot(name: string) {
+		await p.page.evaluate(() => document.fonts.ready);
+		await p.shot('wide', name);
+		shots[name] = steps.at(-1)!.file;
+	}
+	async function zoomedShot(way: string, name: string) {
+		await zoomIn();
+		if (!(await zoomed())) fail(`${way} ${name}: the map did not zoom in`);
+		const s = await state();
+		if (s.spread !== (way === 'wide'))
+			fail(`${way} ${name}: the map is ${s.spread ? '' : 'not '}on the whole screen`);
+		if (s.covered) note(`${way} ${name}: ${s.covered} name(s) under a key or a panel`);
+		await shot(`${way}-${name}-zoomed`);
+		return s;
+	}
+
+	const screens: [string, string, () => Promise<void>][] = [
+		[
+			'quiz',
+			'/learn/mahallas-mirzo-ulugbek-tumani?mode=learn&kind=find&size=5',
+			() => p.find('[data-question="1"]').then(() => sleep(600))
+		],
+		[
+			'metro',
+			'/learn?at=toshkent',
+			async () => {
+				await p.find('a[href*="uz-toshkent?"]');
+				await p.tap(await p.findText(/^metro$/i));
+				await p.find('a[href*="/learn/metro-"]');
+				await sleep(900);
+			}
+		],
+		['oyin', '/', () => p.find('svg path[data-slug]').then(() => sleep(900))],
+		['dostlar', '/friends', () => p.find('svg path[data-slug]').then(() => sleep(900))],
+		['profil', '/me', () => p.find('svg path[data-slug]').then(() => sleep(900))]
+	];
+	const names: Record<string, number> = {};
+	for (const way of ['usual', 'wide']) {
+		await tab();
+		await p.go('/learn');
+		await p.page.evaluate((w: string) => localStorage.setItem('sg_map_wide', w), way);
+		// O‘rganish → Toshkent viloyati → Toshkent → Mirzo Ulug‘bek's mahallas (70: the most)
+		await p.go('/learn');
+		await p.find('a[href*="uz-regions?"]');
+		await sleep(400);
+		await tapTile(p, 'toshkent-viloyati');
+		await p.find('a[href*="uz-toshkent-viloyati?"]');
+		await tapTile(p, 'toshkent');
+		// the city's card opens on the topic seen last (the metro, the second time): its districts
+		await p.page.waitForFunction(() => location.search.includes('at=toshkent'));
+		await p.tap(await p.findText(/^tumanlar$/i));
+		await p.find('a[href*="uz-toshkent?"]');
+		await tapTile(p, 'mirzo-ulugbek-tumani');
+		await p.find('a[href*="mahallas-mirzo-ulugbek-tumani?"]');
+		await sleep(1200);
+		await shot(`${way}-mahallas-rest`);
+		const s = await zoomedShot(way, 'mahallas');
+		names[way] = s.names;
+		// the land outside the frame, clear of the page's text and keys: the map's
+		if (way === 'wide') {
+			const f = await frame();
+			const spot = await p.page.evaluate((b) => {
+				const keys = [
+					...document.querySelectorAll('button, a[href], p, h1, h2, .panel, nav, header *')
+				]
+					.map((e) => e.getBoundingClientRect())
+					.filter((r) => r.width);
+				for (let y = 20; y < innerHeight - 20; y += 8)
+					for (let x = 20; x < innerWidth - 20; x += 8) {
+						if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) continue;
+						const el = document.elementFromPoint(x, y);
+						const slug = el?.tagName === 'path' ? el.getAttribute('data-slug') : null;
+						if (
+							slug &&
+							!keys.some(
+								(r) => x > r.left - 20 && x < r.right + 20 && y > r.top - 20 && y < r.bottom + 20
+							)
+						)
+							return { x, y, slug };
+					}
+				return null;
+			}, f);
+			if (spot) {
+				await p.tapAt(spot.x, spot.y);
+				await sleep(600);
+				const picked = await p.page
+					.$eval('path.selected', (e) => e.getAttribute('data-slug'))
+					.catch(() => '');
+				if (picked !== spot.slug)
+					fail(`a tap on the land outside the frame picked "${picked}", not ${spot.slug}`);
+				await shot('wide-mahallas-land-tap');
+			} else if (!view.phone) fail('zoomed in on a laptop, no land outside the frame');
+		}
+		// a key on the card: the page's, never the map's
+		await p.tap(await p.findText(/^mavzelar$/i));
+		await p.page.waitForFunction(
+			() =>
+				/mavzelar/i.test(
+					document.querySelector('.segmented [aria-pressed="true"]')?.textContent ?? ''
+				),
+			{ timeout: 5000 }
+		);
+		await p.tap(await p.findText(/^mahallalar$/i));
+		await sleep(1200);
+		await zoomIn();
+		// "−": back to rest, as before the pinch
+		await p.tap(await p.find('button.zoom'));
+		await sleep(4500); // the glide home, and a tapped place's caption gone
+		await shot(`${way}-mahallas-back`);
+		const back = await apart(shots[`${way}-mahallas-rest`], shots[`${way}-mahallas-back`]);
+		if (back > 0.001)
+			note(`${way}: "−" leaves ${(back * 100).toFixed(2)}% of the pixels unlike the rest before`);
+		for (const [name, path, ready] of screens) {
+			await tab();
+			await p.go(path);
+			await ready();
+			await shot(`${way}-${name}-rest`);
+			await zoomedShot(way, name);
+		}
+	}
+	// at rest Keng is Odatiy (a breathing key aside; headless Chrome on a laptop smooths text in
+	// colour in its box, in grey on the whole screen: up to ~0.8% of the pixels)
+	for (const name of ['mahallas', ...screens.map(([n]) => n)]) {
+		const d = await apart(shots[`usual-${name}-rest`], shots[`wide-${name}-rest`]);
+		if (d > (view.phone ? 0.002 : 0.01))
+			note(`${name} at rest: Keng differs from Odatiy in ${(d * 100).toFixed(2)}% of the pixels`);
+	}
+	if (names.wide < names.usual)
+		note(`zoomed in, Keng names ${names.wide} mahallas, Odatiy ${names.usual}`);
+	console.log(
+		`  ${view.name} wide: names zoomed in on Mirzo Ulug‘bek: Odatiy ${names.usual}, Keng ${names.wide}`
+	);
+	await p.page.browserContext().close();
+}
+
 // KADASTR: the mahallas and mavzes journeys draw the cadastre's borders.
 const JOURNEYS = {
 	solo,
@@ -3878,7 +4165,8 @@ const JOURNEYS = {
 	world,
 	metro,
 	'metro-race': metroRace,
-	race
+	race,
+	wide
 } as const;
 
 // Every journey makes new guests, and the API allows 120 an hour per address: a full run makes

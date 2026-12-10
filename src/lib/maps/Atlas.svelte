@@ -1,3 +1,8 @@
+<script module lang="ts">
+	// the wide maps on screen now (one, but a page swap can overlap two for a moment)
+	const spreading = new Set<symbol>();
+</script>
+
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
@@ -19,6 +24,20 @@
 		type ScreenDot
 	} from './metro.js';
 	import { alongLine, placeStops, type BusRoute } from './buses.js';
+	import { mapWide } from '#lib/map-wide.svelte.js';
+	import {
+		clampAxis,
+		inflate,
+		inScrollingPage,
+		inside as within,
+		MARGIN,
+		pageUI,
+		releasePage,
+		screenInFrame,
+		shift,
+		fogMask,
+		type Box
+	} from './wide.js';
 
 	// The shared atlas for Play, Friends and Learn. Browsing opens parts in place and selects
 	// leaves. The city is reached through its region. Quizzes keep the administrative areas
@@ -62,7 +81,8 @@
 		goldRoutes = [], // of them, the ones the player knows
 		reviewRoutes, // a race review: the wrongly picked buses, compared with the asked route
 		route, // the asked bus: one bold line, the city and all of it in view
-		stops = false // after the answer: its stops named, the camera on the route
+		stops = false, // after the answer: its stops named, the camera on the route
+		wideMap = true // the wide map's try (P1209 2.1); a race review's small map stays in its box
 	}: {
 		area: Area;
 		browse?: boolean;
@@ -103,6 +123,7 @@
 		reviewRoutes?: BusRoute[];
 		route?: BusRoute;
 		stops?: boolean;
+		wideMap?: boolean;
 	} = $props();
 
 	type Point = { x: number; y: number };
@@ -121,6 +142,20 @@
 	let camera = $state<Camera>({ x: 0, y: 0, k: 1 });
 	let positioned = false,
 		frame = 0;
+	// The wide map (P1209 2.1): the drawing spans the whole screen under the page, and this box is
+	// the frame it rests in. At rest the map looks as it does in its box; zoomed in, the land runs
+	// to the screen's own edges and fades out round the page's text and keys. The camera's maths
+	// stay in the frame's pixels; the drawing is moved by the frame's place on the screen.
+	let mapEl: HTMLDivElement, stageEl: HTMLDivElement;
+	let paged = $state(false); // the page round the map scrolls (a phone on its side): the usual map
+	let measured = $state(false); // measured once: until then the map is drawn in its box
+	const wideOn = $derived(wideMap && mapWide.on && !paged && measured);
+	let frameAt = $state.raw({ x: 0, y: 0 }); // the frame's top left on the screen
+	let screenSize = $state.raw({ w: 0, h: 0 });
+	let pageRects = $state.raw<Box[]>([]); // the page's text and keys, on the screen
+	const view = $derived(screenInFrame(frameAt, screenSize)); // the screen, in the frame's pixels
+	const frameBox = $derived({ x: 0, y: 0, w: width, h: height });
+	const shiftAt = $derived(wideOn ? `translate(${frameAt.x} ${frameAt.y})` : undefined);
 	const world = $derived(isWorldArea(area.slug));
 	const inside = $derived(area.slug !== COUNTRY && area.slug !== WORLD);
 	const continent = $derived(world && inside);
@@ -382,8 +417,109 @@
 		return () => document.fonts.removeEventListener('loadingdone', fontsLoaded);
 	});
 	onDestroy(() => cancelAnimationFrame(frame));
+
+	// The wide map: the stage goes to the back of the page, under all of it (the page's layer is
+	// lifted over it), and comes home when the map is usual again.
+	function spread(node: HTMLDivElement) {
+		if (!wideOn) return;
+		const home = node.parentElement!;
+		const me = Symbol();
+		spreading.add(me);
+		document.documentElement.classList.add('map-wide');
+		document.body.prepend(node);
+		return () => {
+			spreading.delete(me);
+			if (!spreading.size) {
+				document.documentElement.classList.remove('map-wide');
+				releasePage();
+			}
+			home.prepend(node);
+		};
+	}
+	// What the wide map measures: the frame's place, the screen, the page's text and keys. Again
+	// when the page changes (a question, a panel, a scroll), at most every 120 ms: never per
+	// animation frame.
+	const same = (a: Box[], b: Box[]) =>
+		a.length === b.length &&
+		a.every(
+			(r, i) =>
+				Math.abs(r.x - b[i].x) < 0.5 &&
+				Math.abs(r.y - b[i].y) < 0.5 &&
+				Math.abs(r.w - b[i].w) < 0.5 &&
+				Math.abs(r.h - b[i].h) < 0.5
+		);
+	$effect(() => {
+		if (!wideMap || !mapWide.on) return;
+		let queued = 0,
+			timer: ReturnType<typeof setTimeout> | undefined,
+			last = -Infinity;
+		function measure() {
+			queued = 0;
+			last = performance.now();
+			paged = inScrollingPage(mapEl);
+			if (paged) return;
+			// on whole pixels, as the browser draws the map in its box
+			const r = mapEl.getBoundingClientRect();
+			const x = Math.round(r.left),
+				y = Math.round(r.top);
+			if (x !== frameAt.x || y !== frameAt.y) frameAt = { x, y };
+			// the stage covers the screen (the layout's viewport) once it is out at the back
+			const screen = stageEl.parentElement === document.body ? stageEl : document.documentElement;
+			const w = screen.clientWidth,
+				h = screen.clientHeight;
+			if (w !== screenSize.w || h !== screenSize.h) screenSize = { w, h };
+			const roots = [...document.body.children].filter((el) => !el.hasAttribute('data-map-stage'));
+			const rects = pageUI(roots, { x: 0, y: 0, w, h }, mapEl);
+			if (!same(rects, pageRects)) pageRects = rects;
+			measured = true;
+		}
+		function schedule() {
+			if (queued || timer) return;
+			const wait = last + 120 - performance.now();
+			if (wait <= 0) queued = requestAnimationFrame(measure);
+			else
+				timer = setTimeout(() => {
+					timer = undefined;
+					queued = requestAnimationFrame(measure);
+				}, wait);
+		}
+		const onStage = (n: Node) =>
+			!!(n instanceof Element ? n : n.parentElement)?.closest('[data-map-stage]');
+		const changes = new MutationObserver((records) => {
+			if (records.some((r) => !onStage(r.target))) schedule();
+		});
+		changes.observe(document.body, {
+			subtree: true,
+			childList: true,
+			characterData: true,
+			attributes: true,
+			attributeFilter: ['class', 'hidden', 'open', 'disabled', 'inert', 'aria-hidden', 'aria-busy']
+		});
+		const sizes = new ResizeObserver(schedule);
+		sizes.observe(mapEl);
+		sizes.observe(document.body);
+		const listen = { capture: true, passive: true };
+		addEventListener('resize', schedule);
+		addEventListener('scroll', schedule, listen);
+		document.addEventListener('transitionend', schedule, listen);
+		document.addEventListener('animationend', schedule, listen);
+		document.fonts.addEventListener('loadingdone', schedule);
+		schedule();
+		return () => {
+			cancelAnimationFrame(queued);
+			clearTimeout(timer);
+			changes.disconnect();
+			sizes.disconnect();
+			removeEventListener('resize', schedule);
+			removeEventListener('scroll', schedule, listen);
+			document.removeEventListener('transitionend', schedule, listen);
+			document.removeEventListener('animationend', schedule, listen);
+			document.fonts.removeEventListener('loadingdone', schedule);
+		};
+	});
 	const isZoomed = (at: Camera) => at.k > home.k * (browse ? 1 : 1.02);
 	const zoomed = $derived(isZoomed(camera));
+	const out = $derived(wideOn && zoomed); // the wide map, zoomed in: out of its frame
 	const screen = (p: Point) => ({ x: p.x * camera.k + camera.x, y: p.y * camera.k + camera.y });
 	const onScreen = (r: Rect): Rect => ({
 		x: r.x * camera.k + camera.x,
@@ -485,6 +621,9 @@
 		return () => clearTimeout(timer);
 	});
 	const still = $derived(rested?.area === area ? rested.at : undefined);
+	// where names may go: the frame, or the whole screen once the wide map is zoomed in
+	const namesOut = $derived(wideOn && !!still && isZoomed(still));
+	const nameView = $derived(namesOut ? view : frameBox);
 	// the stations' names are set for the camera at rest: they ride along a pan (a reveal's small
 	// shift as the keys change), and hide while it zooms
 	const stationNamesOn = $derived(!!still && Math.abs(camera.k / still.k - 1) < 0.02);
@@ -535,14 +674,37 @@
 			return r ? [{ ...r, name: s.name, end: s.end, rise: s.rise, dot: s }] : [];
 		});
 	});
+	// the map's own keys over the land (the back square, "−", the source), in the frame's pixels
+	const ownKeys = $derived.by((): Box[] => {
+		const rects: Box[] = [];
+		if (back) rects.push({ x: inset + 6, y: 6, w: 52, h: 52, r: 18 });
+		if (zoomed && zoomKey)
+			rects.push({ x: width - inset - 56, y: browse ? 12 : height - 56, w: 44, h: 44, r: 22 });
+		if ((area.credit || metro) && browse)
+			rects.push({
+				x: width - inset - 8 - creditWidth,
+				y: height - 8 - creditHeight,
+				w: creditWidth,
+				h: creditHeight
+			});
+		return rects;
+	});
 	const obstacles = $derived.by(() => {
 		const rects: Rect[] = [];
-		if (!browse)
+		if (namesOut)
+			// the wide map: the page's text and keys and the map's own, each with its soft margin
+			rects.push(
+				...[...pageRects.map((r) => shift(r, frameAt, -1)), ...ownKeys].map((r) =>
+					inflate(r, MARGIN)
+				)
+			);
+		else if (!browse)
 			rects.push({ x: 0, y: 0, w: width, h: head }, { x: 0, y: height - foot, w: width, h: foot });
 		rects.push(...alongLine(line));
 		for (const { x, y, r } of stationDots) rects.push({ x: x - r, y: y - r, w: 2 * r, h: 2 * r });
 		if (still && reviewRoutes)
 			for (const r of reviewRoutes) rects.push(...alongLine(lineAt(r, still)));
+		if (namesOut) return rects;
 		if (back) rects.push({ x: inset + 6, y: 6, w: 52, h: 52 });
 		if (still && isZoomed(still)) rects.push({ x: width - inset - 56, y: 12, w: 44, h: 44 });
 		if (area.credit || (browse && metro))
@@ -607,11 +769,12 @@
 	const metroTracks = $derived.by((): Point[] => {
 		if (!metro || !still || !named) return [];
 		const out: Point[] = [];
+		const { x, y, w, h } = nameView;
 		const off = (p: Point, q: Point) =>
-			Math.max(p.x, q.x) < 0 ||
-			Math.min(p.x, q.x) > width ||
-			Math.max(p.y, q.y) < 0 ||
-			Math.min(p.y, q.y) > height;
+			Math.max(p.x, q.x) < x ||
+			Math.min(p.x, q.x) > x + w ||
+			Math.max(p.y, q.y) < y ||
+			Math.min(p.y, q.y) > y + h;
 		for (const line of metro.lines) {
 			const track = points(line.d).map(([x, y]) => {
 				const p = onMap({ x, y });
@@ -677,13 +840,13 @@
 		// a bus's answer: the map is its stops' alone, the districts' names fade out
 		if (!named || !still || stops) return { names: [], preferBelow: false };
 		const place = (blocked: Rect[]) => {
-			if (!metro) return visibleNames(labels, still, home.k, width, height, blocked);
+			if (!metro) return visibleNames(labels, still, home.k, nameView, blocked);
 			const { beside, optional } = metroLabels;
 			const spots = placeStationNames(
 				beside,
 				stationDots,
 				metroTracks,
-				{ x: 4, y: 4, w: width - 8, h: height - 8 },
+				{ x: nameView.x + 4, y: nameView.y + 4, w: nameView.w - 8, h: nameView.h - 8 },
 				blocked
 			);
 			const placed = spots.map((spot): MapName => {
@@ -702,7 +865,7 @@
 			}));
 			return [
 				...placed,
-				...visibleNames(optional, still, home.k, width, height, [...blocked, ...boxes])
+				...visibleNames(optional, still, home.k, nameView, [...blocked, ...boxes])
 			];
 		};
 		const above = captionAt(still, false);
@@ -721,6 +884,36 @@
 		return { names, preferBelow: false };
 	});
 	const bubble = $derived(captionAt(camera, layout.preferBelow));
+	// The wide map, zoomed in: the land fades out round the page's text and keys and the map's
+	// own, the caption among them while the camera rests (in a pan it rides along with its place).
+	// The fade is a fog of the ground's own colours over the land, still while the land pans: a
+	// mask on the land would be painted again on every frame, and a phone pans slower with it.
+	let settled = $state.raw<Camera>();
+	$effect(() => {
+		if (!out || touching) return;
+		const at = camera;
+		const timer = setTimeout(() => (settled = at), 150);
+		return () => clearTimeout(timer);
+	});
+	const resting = $derived(settled === camera);
+	const ownAt = $derived.by(() => {
+		const rects = [...ownKeys];
+		if (resting && bubble && caption && anchor)
+			rects.push({
+				x: bubble.x - captionWidth / 2,
+				y: bubble.y - captionHeight / 2,
+				w: captionWidth,
+				h: captionHeight,
+				r: captionHint ? 16 : captionHeight / 2
+			});
+		return rects.map((r) => shift(r, frameAt));
+	});
+	const fog = $derived(
+		out && screenSize.w ? fogMask([...pageRects, ...ownAt], screenSize.w, screenSize.h) : undefined
+	);
+	// the masks round the neighbours and a continent's cut countries reach the screen's edges too
+	const surroundBox = $derived(out ? view : frameBox);
+	const maskRegion = $derived(wideOn ? view : frameBox);
 	// Between resting layouts keep existing anchors. Only home needs a new position as
 	// the player pans or pinches; fitting every coastline on animation frames stalls a phone.
 	const shownNames = $derived.by(() => {
@@ -737,7 +930,7 @@
 					}
 				]
 			: obstacles;
-		return visibleNames(fixed, camera, home.k, width, height, blocked, false);
+		return visibleNames(fixed, camera, home.k, out ? view : frameBox, blocked, false);
 	});
 
 	// a tap where several small shapes lie under the finger picks nothing: the map glides in
@@ -783,7 +976,7 @@
 	let down: Point | undefined,
 		dragged = false;
 	const local = (e: MouseEvent) => {
-		const r = svg.getBoundingClientRect();
+		const r = mapEl.getBoundingClientRect(); // the frame: the drawing's own box on the wide map
 		return { x: e.clientX - r.left, y: e.clientY - r.top };
 	};
 	function gesture(before: Point, after: Point, factor: number) {
@@ -797,14 +990,27 @@
 		let x = after.x - ((before.x - camera.x) * k) / camera.k,
 			y = after.y - ((before.y - camera.y) * k) / camera.k;
 		if (browse) {
+			// the place keeps a part past the frame's middle (or the screen's, on the wide map)
 			const limit = metro ? held : box;
-			x = Math.min(width / 2 - limit.x * k, Math.max(width / 2 - (limit.x + limit.w) * k, x));
-			y = Math.min(height / 2 - limit.y * k, Math.max(height / 2 - (limit.y + limit.h) * k, y));
+			const across = [width / 2],
+				down = [height / 2];
+			if (wideOn) (across.push(view.x + view.w / 2), down.push(view.y + view.h / 2));
+			x = clampAxis(x, across, limit.x, limit.x + limit.w, k);
+			y = clampAxis(y, down, limit.y, limit.y + limit.h, k);
 		}
 		camera = { k, x, y };
 	}
 	function pointerDown(e: PointerEvent) {
 		if (e.button !== 0) return;
+		// the wide map, zoomed in: a touch in the soft margin round the page's text and keys is not
+		// the map's
+		const p0 = { x: e.clientX, y: e.clientY };
+		if (
+			out &&
+			!pointers.size &&
+			[...pageRects, ...ownAt].some((r) => within(p0, inflate(r, MARGIN)))
+		)
+			return;
 		hovered = '';
 		const p = local(e);
 		if (!pointers.size) {
@@ -950,261 +1156,309 @@
 		class="map"
 		class:browse
 		style:--fit-inset="{inset}px"
+		bind:this={mapEl}
 		bind:clientWidth={width}
 		bind:clientHeight={height}
 	>
-		<svg
-			bind:this={svg}
+		<!-- the drawing and its names: in the box, or (the wide map) the whole screen under the page -->
+		<div
+			class="stage"
+			class:wide={wideOn}
+			class:out
 			class:browse
-			class:picker={!!fills}
-			role="group"
-			aria-label={area.slug === WORLD ? t('world') : tx(area.name)}
-			onpointerdown={pointerDown}
-			onpointermove={pointerMove}
-			onpointerup={pointerUp}
-			onpointercancel={release}
-			onlostpointercapture={release}
-			onpointerleave={() => (hovered = '')}
-			onwheel={wheel}
+			data-map-stage
+			bind:this={stageEl}
+			style:--frame-x={wideOn ? `${frameAt.x}px` : undefined}
+			style:--frame-y={wideOn ? `${frameAt.y}px` : undefined}
+			style:--frame-w={wideOn ? `${width}px` : undefined}
+			style:--frame-h={wideOn ? `${height}px` : undefined}
+			{@attach spread}
 		>
-			<defs
-				><linearGradient id="{uid}-milk" x2="0" y2="1"
-					><stop stop-color="var(--tile-a)" /><stop
-						offset="1"
-						stop-color="var(--tile-b)"
-					/></linearGradient
-				><linearGradient id="{uid}-gold" x2="0" y2="1"
-					><stop stop-color="var(--gold-hi)" /><stop
-						offset="1"
-						stop-color="var(--gold)"
-					/></linearGradient
-				><linearGradient id="{uid}-shine" x2="1" y2="0.35"
-					><stop offset="0.3" stop-color="var(--gold-hi)" stop-opacity="0" /><stop
-						offset="0.5"
-						stop-color="var(--tile-lit)"
-						stop-opacity="0.85"
-					/><stop offset="0.7" stop-color="var(--gold-hi)" stop-opacity="0" /></linearGradient
-				>{#if inside}
-					<radialGradient id="{uid}-edge" r="49%">
-						<stop offset="0.6" stop-color="white" />
-						<stop offset="1" stop-color="white" stop-opacity="0" />
-					</radialGradient>
-					<mask id="{uid}-surround" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
-						<rect {width} {height} fill="url(#{uid}-edge)" />
-					</mask>
-					{#if continent}{@const f = onScreen(box)}
-						<radialGradient id="{uid}-fade" r="50%">
-							<stop offset="0.6" stop-color="white" />
-							<stop offset="0.94" stop-color="white" stop-opacity="0" />
-						</radialGradient>
-						<mask id="{uid}-frame" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
-							<rect x={f.x} y={f.y} width={f.w} height={f.h} fill="url(#{uid}-fade)" />
-						</mask>
-						<!-- a country the frame cuts (Russia on Europe's map) fades out just past it -->
-						<filter
-							id="{uid}-soft"
-							filterUnits="userSpaceOnUse"
-							x={f.x - 80}
-							y={f.y - 80}
-							width={f.w + 160}
-							height={f.h + 160}><feGaussianBlur stdDeviation="6" /></filter
-						>
-						<mask id="{uid}-beyond" maskUnits="userSpaceOnUse" x="0" y="0" {width} {height}>
-							<!-- half faded at the frame, gone ~12 px past it: before the map's own edge -->
-							<rect
-								x={f.x}
-								y={f.y}
-								width={f.w}
-								height={f.h}
-								fill="white"
-								filter="url(#{uid}-soft)"
-							/>
-						</mask>
-					{/if}
-				{/if}{#if shine}<clipPath id="{uid}-land"
-						>{#each tiles as s (s.slug)}<path d={s.d} />{/each}</clipPath
-					>{/if}</defs
+			<svg
+				bind:this={svg}
+				class:browse
+				class:picker={!!fills}
+				role="group"
+				aria-label={area.slug === WORLD ? t('world') : tx(area.name)}
+				onpointerdown={pointerDown}
+				onpointermove={pointerMove}
+				onpointerup={pointerUp}
+				onpointercancel={release}
+				onlostpointercapture={release}
+				onpointerleave={() => (hovered = '')}
+				onwheel={wheel}
 			>
-			{#if inside || world}
-				<g
-					class="surround"
-					class:world-ground={world}
-					mask={inside ? `url(#${uid}-surround)` : undefined}
-					aria-hidden="true"
-				>
-					<g transform="{cameraAt} {area.surroundAt}">
-						{#each area.surround as s (s.slug)}<path d={s.d} />{/each}
-					</g>
-					<!-- the world's neighbours fade to nothing before the continent's frame ends -->
-					{#if worldGround.length}<g mask={continent ? `url(#${uid}-frame)` : undefined}
-							><g
-								class="plain-ground"
-								transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
-							>
-								{#each worldGround as s}<path d={s.d} />{/each}
-							</g></g
-						>{/if}
-					{#if ground.length}<g
-							class="plain-ground"
-							transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
+				<defs
+					><linearGradient id="{uid}-milk" x2="0" y2="1"
+						><stop stop-color="var(--tile-a)" /><stop
+							offset="1"
+							stop-color="var(--tile-b)"
+						/></linearGradient
+					><linearGradient id="{uid}-gold" x2="0" y2="1"
+						><stop stop-color="var(--gold-hi)" /><stop
+							offset="1"
+							stop-color="var(--gold)"
+						/></linearGradient
+					><linearGradient id="{uid}-shine" x2="1" y2="0.35"
+						><stop offset="0.3" stop-color="var(--gold-hi)" stop-opacity="0" /><stop
+							offset="0.5"
+							stop-color="var(--tile-lit)"
+							stop-opacity="0.85"
+						/><stop offset="0.7" stop-color="var(--gold-hi)" stop-opacity="0" /></linearGradient
+					>{#if inside}
+						<radialGradient id="{uid}-edge" r="49%">
+							<stop offset="0.6" stop-color="white" />
+							<stop offset="1" stop-color="white" stop-opacity="0" />
+						</radialGradient>
+						<mask
+							id="{uid}-surround"
+							maskUnits="userSpaceOnUse"
+							x={surroundBox.x}
+							y={surroundBox.y}
+							width={surroundBox.w}
+							height={surroundBox.h}
 						>
-							{#each ground as s}<path d={s.d} />{/each}
-						</g>{/if}
-				</g>
-			{/if}
-			<!-- the mask is in screen pixels, so it sits outside the camera's transform -->
-			<g mask={continent ? `url(#${uid}-beyond)` : undefined}>
-				<g transform={cameraAt}>
-					<g transform="translate({box.x} {box.y}) scale({sx} {sy})">
-						{#each tiles as s (s.slug)}
-							<!-- svelte-ignore a11y_no_noninteractive_tabindex (only selectable paths enter the tab order) -->
-							<path
-								data-slug={s.slug}
-								data-x={s.label.x}
-								data-y={s.label.y}
-								d={s.d}
-								style:--fill={fill(s.slug)}
-								style:--outline={lines[s.slug]}
-								class:outlined={!!lines[s.slug]}
-								class:asked={s.slug === asked}
-								class:selected={s.slug === selected}
-								class:wrong={misses.includes(s.slug)}
-								class:correct={s.slug === correct || s.slug === right}
-								role={interactive && (!metro || browse) ? 'button' : 'img'}
-								tabindex={interactive && (!metro || browse) ? 0 : undefined}
-								aria-label={tx(area.names[s.slug])}
-								onkeydown={(e) => keys(e, s.slug)}
+							<rect
+								x={surroundBox.x}
+								y={surroundBox.y}
+								width={surroundBox.w}
+								height={surroundBox.h}
+								fill="url(#{uid}-edge)"
 							/>
-						{/each}
-						<!-- the marked shapes again on top, so no neighbour's seam covers their outline -->
-						{#each tiles.filter((s) => marks.includes(s.slug)) as s (s.slug)}<path
-								class="top"
-								aria-hidden="true"
-								d={s.d}
-								style:--fill={fill(s.slug)}
-								style:--outline={lines[s.slug]}
-								class:outlined={!!lines[s.slug]}
-								class:asked={s.slug === asked}
-								class:selected={s.slug === selected}
-								class:wrong={misses.includes(s.slug)}
-								class:correct={s.slug === correct || s.slug === right}
-							/>{/each}
-						{#if hoveredTile}<path
-								class="top hover-halo"
-								aria-hidden="true"
-								d={hoveredTile.d}
-							/><path class="top hover" aria-hidden="true" d={hoveredTile.d} />{/if}
-						{#if shine}<g class="shine" clip-path="url(#{uid}-land)" aria-hidden="true"
-								><rect
-									width={area.drawing.width}
-									height={area.drawing.height}
-									fill="url(#{uid}-shine)"
-								/></g
-							>{/if}
-						{#if metro}<MetroLayer
-								map={metro}
-								scale={camera.k * sx}
-								active={metroActive}
-								neighbours={metroReveal}
-								grey={greyMetro}
-								pulse={!!asked && !metroReveal}
-								correct={metroReveal && focusCorrection && !!correct}
-								wrong={missedStation?.slug}
-								known={knownStations}
-								{scene}
-								{browse}
-								{onpick}
-							/>{/if}
+						</mask>
+						{#if continent}{@const f = onScreen(box)}
+							<radialGradient id="{uid}-fade" r="50%">
+								<stop offset="0.6" stop-color="white" />
+								<stop offset="0.94" stop-color="white" stop-opacity="0" />
+							</radialGradient>
+							<mask
+								id="{uid}-frame"
+								maskUnits="userSpaceOnUse"
+								x={maskRegion.x}
+								y={maskRegion.y}
+								width={maskRegion.w}
+								height={maskRegion.h}
+							>
+								<rect x={f.x} y={f.y} width={f.w} height={f.h} fill="url(#{uid}-fade)" />
+							</mask>
+							<!-- a country the frame cuts (Russia on Europe's map) fades out just past it -->
+							<filter
+								id="{uid}-soft"
+								filterUnits="userSpaceOnUse"
+								x={f.x - 80}
+								y={f.y - 80}
+								width={f.w + 160}
+								height={f.h + 160}><feGaussianBlur stdDeviation="6" /></filter
+							>
+							<mask
+								id="{uid}-beyond"
+								maskUnits="userSpaceOnUse"
+								x={maskRegion.x}
+								y={maskRegion.y}
+								width={maskRegion.w}
+								height={maskRegion.h}
+							>
+								<!-- half faded at the frame, gone ~12 px past it: before the map's own edge -->
+								<rect
+									x={f.x}
+									y={f.y}
+									width={f.w}
+									height={f.h}
+									fill="white"
+									filter="url(#{uid}-soft)"
+								/>
+							</mask>
+						{/if}
+					{/if}{#if shine}<clipPath id="{uid}-land"
+							>{#each tiles as s (s.slug)}<path d={s.d} />{/each}</clipPath
+						>{/if}</defs
+				>
+				<g transform={shiftAt}>
+					{#if inside || world}
+						<g
+							class="surround"
+							class:world-ground={world}
+							mask={inside ? `url(#${uid}-surround)` : undefined}
+							aria-hidden="true"
+						>
+							<g transform="{cameraAt} {area.surroundAt}">
+								{#each area.surround as s (s.slug)}<path d={s.d} />{/each}
+							</g>
+							<!-- the world's neighbours fade to nothing before the continent's frame ends -->
+							{#if worldGround.length}<g mask={continent ? `url(#${uid}-frame)` : undefined}
+									><g
+										class="plain-ground"
+										transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
+									>
+										{#each worldGround as s}<path d={s.d} />{/each}
+									</g></g
+								>{/if}
+							{#if ground.length}<g
+									class="plain-ground"
+									transform="{cameraAt} translate({box.x} {box.y}) scale({sx} {sy})"
+								>
+									{#each ground as s}<path d={s.d} />{/each}
+								</g>{/if}
+						</g>
+					{/if}
+					<!-- the mask is in screen pixels, so it sits outside the camera's transform -->
+					<g mask={continent ? `url(#${uid}-beyond)` : undefined}>
+						<g transform={cameraAt}>
+							<g transform="translate({box.x} {box.y}) scale({sx} {sy})">
+								{#each tiles as s (s.slug)}
+									<!-- svelte-ignore a11y_no_noninteractive_tabindex (only selectable paths enter the tab order) -->
+									<path
+										data-slug={s.slug}
+										data-x={s.label.x}
+										data-y={s.label.y}
+										d={s.d}
+										style:--fill={fill(s.slug)}
+										style:--outline={lines[s.slug]}
+										class:outlined={!!lines[s.slug]}
+										class:asked={s.slug === asked}
+										class:selected={s.slug === selected}
+										class:wrong={misses.includes(s.slug)}
+										class:correct={s.slug === correct || s.slug === right}
+										role={interactive && (!metro || browse) ? 'button' : 'img'}
+										tabindex={interactive && (!metro || browse) ? 0 : undefined}
+										aria-label={tx(area.names[s.slug])}
+										onkeydown={(e) => keys(e, s.slug)}
+									/>
+								{/each}
+								<!-- the marked shapes again on top, so no neighbour's seam covers their outline -->
+								{#each tiles.filter((s) => marks.includes(s.slug)) as s (s.slug)}<path
+										class="top"
+										aria-hidden="true"
+										d={s.d}
+										style:--fill={fill(s.slug)}
+										style:--outline={lines[s.slug]}
+										class:outlined={!!lines[s.slug]}
+										class:asked={s.slug === asked}
+										class:selected={s.slug === selected}
+										class:wrong={misses.includes(s.slug)}
+										class:correct={s.slug === correct || s.slug === right}
+									/>{/each}
+								{#if hoveredTile}<path
+										class="top hover-halo"
+										aria-hidden="true"
+										d={hoveredTile.d}
+									/><path class="top hover" aria-hidden="true" d={hoveredTile.d} />{/if}
+								{#if shine}<g class="shine" clip-path="url(#{uid}-land)" aria-hidden="true"
+										><rect
+											width={area.drawing.width}
+											height={area.drawing.height}
+											fill="url(#{uid}-shine)"
+										/></g
+									>{/if}
+								{#if metro}<MetroLayer
+										map={metro}
+										scale={camera.k * sx}
+										active={metroActive}
+										neighbours={metroReveal}
+										grey={greyMetro}
+										pulse={!!asked && !metroReveal}
+										correct={metroReveal && focusCorrection && !!correct}
+										wrong={missedStation?.slug}
+										known={knownStations}
+										{scene}
+										{browse}
+										{onpick}
+									/>{/if}
+							</g>
+						</g>
 					</g>
-				</g>
-			</g>
-			<!-- the buses: lines over the districts that take no taps; the known ones gold, the asked one
+					<!-- the buses: lines over the districts that take no taps; the known ones gold, the asked one
 		     bold, on a deep-teal edge and a light halo so it reads on milk and on the ground alike -->
-			{#if routes.length || route}<g class="routes" aria-hidden="true" transform={cameraAt}
-					><g transform="translate({box.x} {box.y}) scale({sx} {sy})"
-						>{#each routes.filter((r) => !goldRoutes.includes(r.slug)) as r (r.slug)}<path
-								class="faint"
-								d={r.d}
-							/>{/each}{#each routes.filter((r) => goldRoutes.includes(r.slug)) as r (r.slug)}<path
-								class="edge"
-								d={r.d}
-							/>{/each}{#each routes.filter((r) => goldRoutes.includes(r.slug)) as r (r.slug)}<path
-								class="gold"
-								d={r.d}
-							/>{/each}{#each reviewRoutes ?? [] as r (r.slug)}
-							<path class="missed-route" d={r.d} />
-						{/each}{#if route && reviewRoutes}
-							<path class="edge asked" d={route.d} />
-							<path class="right-route" d={route.d} />
-						{:else if route}<path class="halo" d={route.d} /><path
-								class="edge asked"
-								d={route.d}
-							/><path class="gold asked" d={route.d} />{/if}</g
-					></g
-				>{/if}
-			{#if route}{#each [route.stops[0], route.stops.at(-1)] as s, i (i)}{#if s}{@const p = screen(
-							onMap(s)
-						)}<circle
-							class="stop end"
+					{#if routes.length || route}<g class="routes" aria-hidden="true" transform={cameraAt}
+							><g transform="translate({box.x} {box.y}) scale({sx} {sy})"
+								>{#each routes.filter((r) => !goldRoutes.includes(r.slug)) as r (r.slug)}<path
+										class="faint"
+										d={r.d}
+									/>{/each}{#each routes.filter( (r) => goldRoutes.includes(r.slug) ) as r (r.slug)}<path
+										class="edge"
+										d={r.d}
+									/>{/each}{#each routes.filter( (r) => goldRoutes.includes(r.slug) ) as r (r.slug)}<path
+										class="gold"
+										d={r.d}
+									/>{/each}{#each reviewRoutes ?? [] as r (r.slug)}
+									<path class="missed-route" d={r.d} />
+								{/each}{#if route && reviewRoutes}
+									<path class="edge asked" d={route.d} />
+									<path class="right-route" d={route.d} />
+								{:else if route}<path class="halo" d={route.d} /><path
+										class="edge asked"
+										d={route.d}
+									/><path class="gold asked" d={route.d} />{/if}</g
+							></g
+						>{/if}
+					{#if route}{#each [route.stops[0], route.stops.at(-1)] as s, i (i)}{#if s}{@const p =
+									screen(onMap(s))}<circle
+									class="stop end"
+									aria-hidden="true"
+									cx={p.x}
+									cy={p.y}
+									r={STOP + 1}
+								/>{/if}{/each}{/if}
+					{#each dots as tile (tile.slug)}
+						{@const p = screen(tile)}
+						<circle
 							aria-hidden="true"
 							cx={p.x}
 							cy={p.y}
-							r={STOP + 1}
-						/>{/if}{/each}{/if}
-			{#each dots as tile (tile.slug)}
-				{@const p = screen(tile)}
-				<circle
-					aria-hidden="true"
-					cx={p.x}
-					cy={p.y}
-					r="5"
-					data-slug={tile.slug}
-					style:--fill={fill(tile.slug)}
-					class:hover={tile.slug === hovered}
-					class:asked={tile.slug === asked}
-					class:selected={tile.slug === selected}
-					class:wrong={misses.includes(tile.slug)}
-					class:correct={tile.slug === correct || tile.slug === right}
-				/>
-			{/each}
-		</svg>
-		{#if named}
-			<svg
-				class="names"
-				class:quiet={!browse && !metro}
-				aria-hidden="true"
-				style:--name-size="{fontSize}px"
-			>
-				{#each metro && !stationNamesOn ? [] : shownNames as l (l.slug)}
-					{@const p = screen(l)}
-					<text
-						transition:fade={{
-							duration: metro || homeMark || prefersReducedMotion.current ? 0 : 150
-						}}
-						data-label={metro ? l.slug : undefined}
-						x={p.x}
-						y={p.y}
-						>{#if l.name.includes('\n')}{#each l.name.split('\n') as line, i (i)}<tspan
-									x={p.x}
-									dy={i ? '1.15em' : '-0.575em'}>{line}</tspan
-								>{/each}{:else}{l.name}{/if}</text
-					>
-				{/each}
-				<!-- a bus's stops, a dot and its name each, once the camera rests on the route -->
-				{#if stopNames.length && still === camera}<g
-						class="stops"
-						style:--stop-size="{stopSize}px"
-						transition:fade={{ duration: prefersReducedMotion.current ? 0 : 200 }}
-						>{#each stopNames as n, i (i)}{#if !n.end}<circle
-									class="stop"
-									cx={n.dot.x}
-									cy={n.dot.y}
-									r={STOP - 1}
-								/>{/if}<text class:end={n.end} x={n.x + n.w / 2} y={n.y + n.rise}>{n.name}</text
-							>{/each}</g
-					>{/if}
+							r="5"
+							data-slug={tile.slug}
+							style:--fill={fill(tile.slug)}
+							class:hover={tile.slug === hovered}
+							class:asked={tile.slug === asked}
+							class:selected={tile.slug === selected}
+							class:wrong={misses.includes(tile.slug)}
+							class:correct={tile.slug === correct || tile.slug === right}
+						/>
+					{/each}
+				</g>
 			</svg>
-		{/if}
+			{#if named}
+				<svg
+					class="names"
+					class:quiet={!browse && !metro}
+					aria-hidden="true"
+					style:--name-size="{fontSize}px"
+				>
+					<g transform={shiftAt}>
+						{#each metro && !stationNamesOn ? [] : shownNames as l (l.slug)}
+							{@const p = screen(l)}
+							<text
+								transition:fade={{
+									duration: metro || homeMark || prefersReducedMotion.current ? 0 : 150
+								}}
+								data-label={metro ? l.slug : undefined}
+								x={p.x}
+								y={p.y}
+								>{#if l.name.includes('\n')}{#each l.name.split('\n') as line, i (i)}<tspan
+											x={p.x}
+											dy={i ? '1.15em' : '-0.575em'}>{line}</tspan
+										>{/each}{:else}{l.name}{/if}</text
+							>
+						{/each}
+						<!-- a bus's stops, a dot and its name each, once the camera rests on the route -->
+						{#if stopNames.length && still === camera}<g
+								class="stops"
+								style:--stop-size="{stopSize}px"
+								transition:fade={{ duration: prefersReducedMotion.current ? 0 : 200 }}
+								>{#each stopNames as n, i (i)}{#if !n.end}<circle
+											class="stop"
+											cx={n.dot.x}
+											cy={n.dot.y}
+											r={STOP - 1}
+										/>{/if}<text class:end={n.end} x={n.x + n.w / 2} y={n.y + n.rise}>{n.name}</text
+									>{/each}</g
+							>{/if}
+					</g>
+				</svg>
+			{/if}
+			<!-- the wide map, zoomed in: the ground's fog round the page's text and keys -->
+			{#if fog}<div class="fog" style:mask-image={fog}></div>{/if}
+		</div>
 		{#if caption && anchor}<span
 				class="cap caption"
 				class:station-caption={browse && !!activeStation}
@@ -1275,6 +1529,80 @@
 		white-space: normal;
 		text-align: center;
 		text-wrap: balance;
+	}
+	/* the drawing's layer: the map's box, or (the wide map) the whole screen at the back of the page,
+	   which is lifted over it */
+	.stage {
+		position: absolute;
+		inset: 0;
+	}
+	.stage.wide {
+		position: fixed;
+		z-index: 0;
+	}
+	/* the ground itself (body's background) over the land round the page's text and keys; its own
+	   layer, drawn once, so a pan paints the land alone */
+	.fog {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		background:
+			radial-gradient(120% 70% at 60% 45%, var(--ground-glow), transparent 60%),
+			linear-gradient(180deg, var(--ground-top), var(--ground-bot));
+		background-color: var(--ground-bot);
+		mask-size: 100% 100%;
+		mask-repeat: no-repeat;
+		will-change: transform;
+	}
+	:global(html.map-wide .app) {
+		position: relative;
+		z-index: 1;
+	}
+	/* the wide map's land keeps to its frame at rest, with the box's own edges; zoomed in, it runs
+	   to the screen's (no mask, and only the lip under the land: the glow's blur over the whole
+	   screen would slow a phone's pan) */
+	.stage.wide:not(.out) > svg:not(.names) {
+		--fade-x: 0px;
+		--fade-y: 0px;
+		mask-image:
+			linear-gradient(
+				to right,
+				transparent,
+				black var(--fade-x),
+				black calc(100% - var(--fade-x)),
+				transparent
+			),
+			linear-gradient(
+				to bottom,
+				transparent,
+				black var(--fade-y),
+				black calc(100% - var(--fade-y)),
+				transparent
+			);
+		mask-composite: intersect;
+		mask-repeat: no-repeat;
+		mask-size: var(--frame-w) var(--frame-h);
+		mask-position: var(--frame-x) var(--frame-y);
+	}
+	.stage.wide.out > svg.browse {
+		mask-image: none;
+		filter: drop-shadow(0 3px 0 var(--map-shadow));
+	}
+	.stage.wide.browse > svg:not(.names) {
+		--fade-x: 20px;
+		--fade-y: 20px;
+	}
+	@media (max-width: 960px) {
+		.stage.wide.browse > svg:not(.names) {
+			--fade-x: 0px;
+		}
+	}
+	/* the page's wrappers round its text and keys let a tap through to the wide map under them */
+	:global([data-map-through]) {
+		pointer-events: none;
+	}
+	:global(:where([data-map-through]) > :where(:not([data-map-through]))) {
+		pointer-events: auto;
 	}
 	.fit-frame {
 		width: 100%;
@@ -1429,7 +1757,7 @@
 		pointer-events: none;
 	}
 	/* in a bus quiz the districts' names only help to read where the line goes */
-	.quiet > text {
+	.quiet text {
 		fill-opacity: 0.6;
 	}
 	.routes path {

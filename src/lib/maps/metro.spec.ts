@@ -140,10 +140,13 @@ describe('metro stations', () => {
 				const optional = stops.flatMap(([name, x, y, w], i) =>
 					required.includes(i) ? [] : [stationLabel({ slug: name, name, x, y, w, h: 16 }, 1)]
 				);
-				const shown = visibleNames(optional, { x: 0, y: 0, k: 1 }, 1, 390, 844, [
-					...obstacles,
-					...boxes
-				]);
+				const shown = visibleNames(
+					optional,
+					{ x: 0, y: 0, k: 1 },
+					1,
+					{ x: 0, y: 0, w: 390, h: 844 },
+					[...obstacles, ...boxes]
+				);
 				for (const { x, y, w, h } of shown)
 					expect(
 						[...obstacles, ...boxes].some(
