@@ -40,6 +40,7 @@
 		metroQuestion,
 		metroRight,
 		nearestStations,
+		neighbourChoices,
 		questionScene,
 		stationInfo,
 		type MetroMap
@@ -177,6 +178,7 @@
 	const metroAsk = $derived(metro && item ? metroQuestion(metro, item.id) : undefined);
 	const multi = $derived(metroAsk?.kind === 'station' ? undefined : metroAsk);
 	const side = $derived(multi?.kind === 'side' ? multi : undefined);
+	const sideAnswers = $derived(side?.neighbours.map((s) => s.slug));
 	const order = $derived(multi?.kind === 'order' ? multi : undefined);
 	const station = $derived(multi ? undefined : stationInfo(metro, target));
 	const byStation = $derived(
@@ -331,7 +333,9 @@
 				const line = metroAsked.stations.map((s) => s.slug);
 				taps = [line[0]];
 				choices = scrambled(line.slice(1));
-			} else if (metro && askLine) choices = metro.lines.map((line) => line.slug);
+			} else if (metro && metroAsked?.kind === 'side')
+				choices = shuffled(neighbourChoices(metro, metroAsked));
+			else if (metro && askLine) choices = metro.lines.map((line) => line.slug);
 			else if (metro) choices = shuffled(nearestStations(metro, slug, n));
 			else {
 				// A bus uses its midpoint. KADASTR: choose only from this set's tiles.
@@ -370,6 +374,10 @@
 	}
 	function submit(slug: string) {
 		if (phase !== 'ask' || !slug) return;
+		if (sideAnswers) {
+			if (!taps.includes(slug)) multiTap(slug, sideAnswers, '+', sideAnswers.length);
+			return;
+		}
 		unlockAudio();
 		checkClock();
 		if (phase !== 'ask') return;
@@ -421,12 +429,6 @@
 		taps = [...taps, slug];
 		if (taps.length === total) finish(metroRight(item.id, pick, metro), pick);
 		else sfxTick(taps.length / total);
-	}
-	// Qo‘shnilar: a tap on a dot; the asked station itself or one already found does nothing
-	function tapSide(slug: string) {
-		if (!side || slug === side.station.slug || taps.includes(slug)) return;
-		const all = side.neighbours.map((s) => s.slug);
-		multiTap(slug, all, '+', all.length);
 	}
 	// Tartib: a name under the map; the first one an end of the stretch, then each next one
 	function tapOrder(slug: string) {
@@ -590,8 +592,8 @@
 					: []}
 			colors={phase === 'cheer' ? shades(items, two) : gold}
 			asked={kind === 'name' && phase === 'ask' ? target : ''}
-			onanswer={kind === 'find' && phase === 'ask' && !side ? submit : undefined}
-			onpick={kind === 'find' && phase === 'ask' ? (side ? tapSide : pick) : undefined}
+			onanswer={kind === 'find' && phase === 'ask' ? submit : undefined}
+			onpick={kind === 'find' && phase === 'ask' ? pick : undefined}
 			selected={kind === 'find' && phase === 'ask' ? selected : ''}
 			focusCorrection={kind === 'find'}
 			wrong={correction ? miss || selected : ''}
@@ -703,21 +705,30 @@
 						style:--columns={buses ? busColumns(choices.length) : undefined}
 					>
 						{#each choices as id (id)}
+							{@const found = !!side && taps.includes(id)}
+							{@const yes =
+								found ||
+								((correction || phase === 'right') &&
+									(sideAnswers ? sideAnswers.includes(id) : id === solution))}
+							{@const no = correction && id === (side ? miss : selected)}
 							<button
 								class="btn"
-								style:--metro-colour={askLine ? byLine[id]?.colour : undefined}
-								class:metro-key={askLine}
-								class:faded={!!metro && answered && id !== solution && (askLine || id !== selected)}
-								class:yes={!askLine && (correction || phase === 'right') && id === solution}
-								class:no={!askLine && correction && selected === id}
+								class:faded={!!metro && answered && !yes && !no}
+								class:yes
+								class:no
 								data-choice={id}
-								disabled={phase !== 'ask'}
+								disabled={phase !== 'ask' || found}
 								onclick={() => submit(id)}
 							>
-								{#if askLine}{tx(byLine[id]?.name)}
-									{#if answered && (id === solution || id === selected)}<span class="line-mark"
-											>{id === solution ? '✓' : '✗'}</span
-										>{/if}{:else if byRoute[id]}<span class="lbl">{byRoute[id].number}</span>
+								{#if askLine}<span
+										class="line-bar"
+										style:background-color={byLine[id].colour}
+										aria-hidden="true"
+									></span>
+									<span class="line-name" use:fitWords={tx(byLine[id].name)}
+										>{tx(byLine[id].name)}</span
+									>
+								{:else if byRoute[id]}<span class="lbl">{byRoute[id].number}</span>
 								{:else if flags && byPlace[id]?.flag}<img
 										class="flag"
 										src="/flags/{byPlace[id].flag}.svg"
@@ -807,15 +818,12 @@
 	.verdict small {
 		grid-column: 2;
 	}
-	.verdict-mark,
-	.line-mark {
+	.verdict-mark {
 		display: inline-grid;
 		place-items: center;
 		border-radius: 50%;
 		font-weight: 800;
 		line-height: 1;
-	}
-	.verdict-mark {
 		width: 1.3em;
 		height: 1.3em;
 		background: var(--key-hi);
@@ -960,23 +968,14 @@
 	.metro-choices button.faded {
 		opacity: 0.45;
 	}
-	.choices .metro-key:disabled {
-		padding-inline: 24px;
+	.line-bar {
+		flex: 0 0 16px;
+		height: 5px;
+		border-radius: 999px;
 	}
-	.line-mark {
-		position: absolute;
-		right: 4px;
-		width: 1.2em;
-		height: 1.2em;
-		color: var(--ring-deep);
-		background: var(--cap-ink);
-	}
-	.choices .metro-key,
-	.choices .metro-key:disabled {
-		--b-a: color-mix(in srgb, var(--metro-colour) 26%, var(--panel));
-		--b-b: color-mix(in srgb, var(--metro-colour) 38%, var(--panel));
-		--b-c: color-mix(in srgb, var(--metro-colour) 46%, var(--panel));
-		--b-lip: var(--metro-colour);
+	.line-name {
+		min-width: 0;
+		white-space: nowrap;
 	}
 	/* a bus's number, big and leaning, as it reads on the bus */
 	.numbers button {

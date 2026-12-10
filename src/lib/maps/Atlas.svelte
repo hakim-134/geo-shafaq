@@ -253,7 +253,7 @@
 	const routeBox = $derived(route && lineBox(route));
 	const held = $derived(
 		metro
-			? union(metro.lines.map(lineBox))
+			? union([box, ...metro.lines.map(lineBox)])
 			: routeBox
 				? union([box, routeBox, ...(reviewRoutes ?? []).map(lineBox)])
 				: box
@@ -269,8 +269,7 @@
 				y: upper + h / 2 - (held.y + held.h / 2) * k
 			};
 		};
-		const margin = metro ? 22 : 14;
-		const whole = fit(margin, top, fitWidth - 2 * margin, height - top - bottom);
+		const whole = fit(14, top, fitWidth - 28, height - top - bottom);
 		// The world's squares never cover land (Turkey on Asia's map): the map sits beside the
 		// square or under it, whichever leaves it bigger.
 		if (!(browse && onnavigate && (continent || upFromRoot))) return whole;
@@ -284,8 +283,11 @@
 			? Math.min(24, Math.max(4, 48 / (home.k * Math.min(...tiles.map((t) => t.span)))))
 			: 24
 	);
+	// An in-flight move already follows its destination. A free pan or zoom has none.
+	let destination: Camera | undefined;
 	function move(to: Camera, animate: boolean) {
 		cancelAnimationFrame(frame);
+		destination = to;
 		// where the camera lands the names show at once (a race's reveal is short)
 		const land = () => {
 			camera = to;
@@ -369,18 +371,46 @@
 			y: head + free / 2 - (routeBox.y + routeBox.h / 2) * k
 		};
 	});
-	let previousWorld: boolean | undefined;
+	const cameraKey = $derived({
+		area,
+		reset,
+		width,
+		height,
+		home,
+		station: learn && browse ? metroActive : ''
+	});
+	let previous: typeof cameraKey | undefined;
 	$effect(() => {
-		const jump = previousWorld !== undefined && previousWorld !== world;
-		previousWorld = world;
+		if (!fitWidth || !width || !height) return;
+		const last = previous;
+		previous = cameraKey;
+		const jump = !!last && isWorldArea(last.area.slug) !== world;
 		const target = focus ?? home;
-		void reset;
-		if (fitWidth && width && height)
-			untrack(() => {
-				move(target, !jump);
-				if (jump && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-					svg.animate([{ opacity: 0 }, { opacity: 1 }], 200);
-			});
+		untrack(() => {
+			// Switching cards replaces the drawing. Keep the player's scale and geographic
+			// centre, even when the new card leaves a different height for the map.
+			if (learn && browse && last?.area.slug === area.slug && last.reset === reset) {
+				const resized = width !== last.width || height !== last.height;
+				// A fresh station requests focus; dismissing it on the same drawing requests home.
+				const keep = focus
+					? cameraKey.station && last.station === cameraKey.station && (resized || !destination)
+					: destination !== last.home && (!last.station || last.area !== area);
+				if (keep) {
+					cancelAnimationFrame(frame);
+					destination = undefined;
+					if (resized)
+						camera = {
+							k: camera.k,
+							x: camera.x + (width - last.width) / 2,
+							y: camera.y + (height - last.height) / 2
+						};
+					return;
+				}
+			}
+			move(target, !jump);
+			if (jump && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+				svg.animate([{ opacity: 0 }, { opacity: 1 }], 200);
+		});
 	});
 	// a map that opens on a correction (a race's review) waits for its size: its home first
 	$effect(() => {
@@ -537,7 +567,10 @@
 			document.fonts.removeEventListener('loadingdone', later);
 		};
 	});
-	const isZoomed = (at: Camera) => at.k > home.k * (browse ? 1 : 1.02);
+	const isZoomed = (at: Camera) =>
+		learn && browse
+			? at.k !== home.k || at.x !== home.x || at.y !== home.y
+			: at.k > home.k * (browse ? 1 : 1.02);
 	const zoomed = $derived(isZoomed(camera));
 	const out = $derived(wideOn && zoomed); // the wide map, zoomed in: out of its frame
 	// Only a hand gesture on a phone's browse map folds its panel.
@@ -1053,6 +1086,7 @@
 		lastTap = undefined;
 		cancelAnimationFrame(frame);
 		const k = Math.min(home.k * maxZoom, Math.max(home.k, camera.k * factor));
+		destination = k === home.k ? home : undefined;
 		if (k === home.k) {
 			camera = home;
 			return;

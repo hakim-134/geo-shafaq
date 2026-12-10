@@ -104,7 +104,6 @@
 		}
 		let live = true;
 		failed = false;
-		peek = '';
 		// KADASTR: each district card loads its own drawing.
 		Promise.all([
 			loadArea(c.area, true, cadastreTopic(c.topic)),
@@ -114,6 +113,7 @@
 		]).then(
 			([a, q, b, m]) => {
 				if (live) {
+					peek = '';
 					area = a;
 					quiz = q;
 					buses = b;

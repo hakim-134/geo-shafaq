@@ -21,9 +21,7 @@ export const isMetroTopic = (topic?: string): topic is MetroTopic =>
 	metroTopics.some((step) => step === topic);
 /** How each step is asked, as the server sets it for a room: a tap on the map, or keys under it. */
 export const metroKind = (topic: MetroTopic) =>
-	topic === 'metro-stations' || topic === 'metro-meetings' || topic === 'metro-neighbours'
-		? 'find'
-		: 'name';
+	topic === 'metro-stations' || topic === 'metro-meetings' ? 'find' : 'name';
 /** Sinov's clock for a question, as the server's race clock (RoomRace): milliseconds. */
 export function metroClock(topic: MetroTopic) {
 	switch (topic) {
@@ -107,6 +105,30 @@ function lineOf(map: MetroMap, slug: string) {
 /** The other station of a meeting, when the station is at one. */
 export function meetingPair(map: MetroMap, slug: string) {
 	return map.meetings.find((pair) => pair.includes(slug))?.find((s) => s !== slug);
+}
+
+/** The six name keys for Qo‘shnilar, in priority order before the session shuffles them. */
+export function neighbourChoices(map: MetroMap, q: Extract<MetroQuestion, { kind: 'side' }>) {
+	const { line, station } = q;
+	const i = line.stations.findIndex((s) => s.slug === station.slug);
+	const choices = new Set(q.neighbours.map((s) => s.slug));
+	for (const slug of [
+		line.stations[i - 2]?.slug,
+		line.stations[i + 2]?.slug,
+		meetingPair(map, station.slug),
+		line.stations[i - 3]?.slug,
+		line.stations[i + 3]?.slug
+	]) {
+		if (slug && slug !== station.slug) choices.add(slug);
+	}
+	if (choices.size < 6) {
+		const sameLine = new Set(line.stations.map((s) => s.slug));
+		for (const slug of nearestStations(map, station.slug, Infinity)) {
+			if (!sameLine.has(slug)) choices.add(slug);
+			if (choices.size === 6) break;
+		}
+	}
+	return [...choices].slice(0, 6);
 }
 
 export function metroQuestion(map: MetroMap | undefined, id: string): MetroQuestion | undefined {
@@ -298,6 +320,7 @@ export function metroPickNames(map: MetroMap, pick: string) {
 export type MetroScene = {
 	lines?: string[]; // in colour; the rest grey. Absent: every line in colour
 	stretch?: { line: string; stations: string[] }; // only this part of its line bold
+	dots?: string[]; // only these station dots are visible; absent: all dots on the drawn lines
 	lit?: string[]; // the asked station: gold
 	pulse?: boolean; // its halo breathes (while asking)
 	picked?: string; // the tapped dot, before "Tasdiqlash"
@@ -310,14 +333,14 @@ export type MetroScene = {
 	fill?: number; // the share of the screen's width the frame may take (default 0.55)
 };
 
-/** Whether a scene draws a line bare, without its dots: Tartib (a stretch) draws its own line's
- *  dots alone, the other lines grey, so every name of the line has room. */
-export const bareLine = (line: string, scene?: MetroScene) =>
-	!!scene?.stretch && scene.stretch.line !== line;
+/** Tartib shows its line's dots. Qo‘shnilar starts with the asked dot and adds each one found. */
+export const drawsStation = (line: string, slug: string, scene?: MetroScene) =>
+	(!scene?.stretch || scene.stretch.line === line) && (!scene?.dots || scene.dots.includes(slug));
 
-/** The stations whose dots a scene draws. */
 export function drawnStations(map: MetroMap, scene?: MetroScene) {
-	return map.lines.flatMap((line) => (bareLine(line.slug, scene) ? [] : line.stations));
+	return map.lines.flatMap((line) =>
+		line.stations.filter((s) => drawsStation(line.slug, s.slug, scene))
+	);
 }
 
 /** A station and the ones next to it on its line: what frames it. */
@@ -360,27 +383,27 @@ export function questionScene(
 		case 'side': {
 			const station = q.station.slug,
 				all = slugs(q.neighbours);
-			// two each side on its line, as steps 1, 2 and 6 frame a station; the same while asking,
-			// so the asked station's name has room at its dot and the camera stays at the answer
+			if (asking) {
+				const dots = [station, ...at.taps];
+				return {
+					dots,
+					lit: [station],
+					pulse: true,
+					found: at.taps,
+					named: dots
+				};
+			}
 			const near = [
 				station,
 				...(stationInfo(map, station, true)?.neighbours.map((s) => s.slug) ?? [])
 			];
-			if (asking)
-				return {
-					lit: [station],
-					pulse: true,
-					found: at.taps,
-					named: [station, ...at.taps],
-					frame: near
-				};
 			return {
 				lit: [station],
 				found: right ? all : at.taps,
 				blink: right ? [] : all.filter((s) => !at.taps.includes(s)),
 				wrong: miss,
-				named: [station, ...all],
-				frame: [...near, ...miss]
+				named: near,
+				frame: [...new Set([...near, ...miss])]
 			};
 		}
 		case 'order': {

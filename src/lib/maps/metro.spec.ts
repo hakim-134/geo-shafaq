@@ -15,6 +15,7 @@ import {
 	metroTarget,
 	metroTopics,
 	nearestStations,
+	neighbourChoices,
 	openingStep,
 	placeStationNames,
 	questionScene,
@@ -341,8 +342,17 @@ describe('the metro steps', () => {
 			'metro-order',
 			'metro-names'
 		]);
-		expect(metroTopics.map(metroKind)).toEqual(['name', 'find', 'find', 'find', 'name', 'name']);
+		expect(metroTopics.map(metroKind)).toEqual(['name', 'find', 'find', 'name', 'name', 'name']);
 		expect(metroTopics.map(metroClock)).toEqual([10000, 15000, 15000, 20000, 60000, 10000]);
+	});
+	it.each([
+		['a', ['b', 'c', 'd', 'h', 'g', 'i']], // end: fill from the nearest other line
+		['b', ['a', 'c', 'd', 'h', 'e', 'g']], // meeting: the pair before the third stop
+		['c', ['b', 'd', 'a', 'e', 'f', 'h']] // middle: both sides of the asked station
+	] as const)('offers six neighbour keys in priority order for %s', (asked, choices) => {
+		const q = metroQuestion(net, `metroside-${asked}`);
+		if (q?.kind !== 'side') throw new Error('side');
+		expect(neighbourChoices(net, q)).toEqual(choices.map((slug) => `metro-${slug}`));
 	});
 	it('reads every item id as the server writes it', () => {
 		expect(metroTarget(metroQuestion(net, 'metroline-c')!)).toBe('chilonzor');
@@ -466,7 +476,7 @@ describe('the metro steps', () => {
 			found: ['metro-b'],
 			blink: ['metro-d'],
 			wrong: ['metro-g'],
-			named: ['metro-c', 'metro-b', 'metro-d'],
+			named: ['metro-c', 'metro-a', 'metro-b', 'metro-d', 'metro-e'],
 			frame: ['metro-c', 'metro-a', 'metro-b', 'metro-d', 'metro-e', 'metro-g']
 		});
 		const order = metroQuestion(net, 'metroorder-chilonzor-2-5');
@@ -530,12 +540,22 @@ describe('the metro steps', () => {
 		if (whole?.kind !== 'order') throw new Error('whole');
 		expect(questionScene(net, whole, { phase: 'right', taps: [] }).fill).toBe(0.9);
 	});
-	it('frames Qo‘shnilar’s question as its answer: the station and two each side', () => {
+	it('asks Qo‘shnilar at city scale, then frames and names the station and two each side', () => {
 		const side = metroQuestion(net, 'metroside-c');
 		if (side?.kind !== 'side') throw new Error('side');
 		const frame = ['metro-c', 'metro-a', 'metro-b', 'metro-d', 'metro-e'];
-		expect(questionScene(net, side, { phase: 'ask', taps: [] }).frame).toEqual(frame);
-		expect(questionScene(net, side, { phase: 'right', taps: [] }).frame).toEqual(frame);
+		const ask = questionScene(net, side, { phase: 'ask', taps: [] });
+		expect(ask.frame).toBeUndefined();
+		expect(ask.named).toEqual(['metro-c']);
+		expect(ask.found).toEqual([]);
+		expect(drawnStations(net, ask).map((s) => s.slug)).toEqual(['metro-c']);
+		const partial = questionScene(net, side, { phase: 'ask', taps: ['metro-d'] });
+		expect(drawnStations(net, partial).map((s) => s.slug)).toEqual(['metro-c', 'metro-d']);
+		expect(questionScene(net, side, { phase: 'right', taps: [] })).toMatchObject({
+			frame,
+			named: frame,
+			found: ['metro-b', 'metro-d']
+		});
 	});
 	it('turns gold what each known item teaches, the same rule on every step', () => {
 		const known = (id: string) => ({ id, known: true });
