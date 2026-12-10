@@ -161,6 +161,28 @@ export function metroQuestion(map: MetroMap | undefined, id: string): MetroQuest
 	}
 }
 
+/** The stations an item teaches, gold once it is known: a station's own dot, a meeting's two
+ *  dots, a stretch's (or a whole line's) every dot. */
+export function itemStations(map: MetroMap | undefined, id: string): string[] {
+	const q = metroQuestion(map, id);
+	if (!q) return [];
+	switch (q.kind) {
+		case 'meet':
+			return q.pair.map((s) => s.slug);
+		case 'pair':
+			return [q.station.slug, q.pair.slug];
+		case 'order':
+			return q.stations.map((s) => s.slug);
+		default:
+			return [q.station.slug];
+	}
+}
+
+/** What the card and the result show gold, the same for every step: each known item's stations. */
+export function metroKnown(map: MetroMap | undefined, items: { id: string; known: boolean }[]) {
+	return [...new Set(items.filter((i) => i.known).flatMap((i) => itemStations(map, i.id)))];
+}
+
 /** Kesishmalar's groups (`Groups`): a meeting's two questions, "where do these lines meet?"
  *  and "X joins which station?", are one group, never asked one after the other. */
 export function metroGroups(map: MetroMap | undefined, ids: readonly string[]) {
@@ -285,7 +307,18 @@ export type MetroScene = {
 	bars?: string[]; // a meeting's bar is lit when one of its stations is here
 	named?: string[];
 	frame?: string[];
+	fill?: number; // the share of the screen's width the frame may take (default 0.55)
 };
+
+/** Whether a scene draws a line bare, without its dots: Tartib (a stretch) draws its own line's
+ *  dots alone, the other lines grey, so every name of the line has room. */
+export const bareLine = (line: string, scene?: MetroScene) =>
+	!!scene?.stretch && scene.stretch.line !== line;
+
+/** The stations whose dots a scene draws. */
+export function drawnStations(map: MetroMap, scene?: MetroScene) {
+	return map.lines.flatMap((line) => (bareLine(line.slug, scene) ? [] : line.stations));
+}
 
 /** A station and the ones next to it on its line: what frames it. */
 const around = (map: MetroMap, slug: string) => {
@@ -327,20 +360,27 @@ export function questionScene(
 		case 'side': {
 			const station = q.station.slug,
 				all = slugs(q.neighbours);
+			// two each side on its line, as steps 1, 2 and 6 frame a station; the same while asking,
+			// so the asked station's name has room at its dot and the camera stays at the answer
+			const near = [
+				station,
+				...(stationInfo(map, station, true)?.neighbours.map((s) => s.slug) ?? [])
+			];
 			if (asking)
-				return { lit: [station], pulse: true, found: at.taps, named: [station, ...at.taps] };
+				return {
+					lit: [station],
+					pulse: true,
+					found: at.taps,
+					named: [station, ...at.taps],
+					frame: near
+				};
 			return {
 				lit: [station],
 				found: right ? all : at.taps,
 				blink: right ? [] : all.filter((s) => !at.taps.includes(s)),
 				wrong: miss,
 				named: [station, ...all],
-				// two each side on its line, as steps 1, 2 and 6 frame a station
-				frame: [
-					station,
-					...(stationInfo(map, station, true)?.neighbours.map((s) => s.slug) ?? []),
-					...miss
-				]
+				frame: [...near, ...miss]
 			};
 		}
 		case 'order': {
@@ -348,12 +388,15 @@ export function questionScene(
 			const drawn = {
 				lines: [q.line.slug],
 				stretch: { line: q.line.slug, stations: all },
-				frame: all
+				frame: all,
+				// a whole line as large as the screen's width allows: room for every name, inside it
+				fill: all.length === q.line.stations.length ? 0.9 : undefined
 			};
 			if (asking) return { ...drawn, found: at.taps, named: at.taps };
+			// a wrong name stays red at its own dot, even once the line has filled (learning)
 			return {
 				...drawn,
-				found: right ? all : at.taps,
+				found: (right ? all : at.taps).filter((s) => !miss.includes(s)),
 				wrong: miss,
 				blink: right ? [] : all.filter((s) => !at.taps.includes(s) && !miss.includes(s)),
 				named: all
@@ -507,91 +550,173 @@ const SIDES = [
 ] as const;
 
 /** Where the asked and answered stations' names go at a reveal (screen pixels, each the centre of
- *  its name, in the order given; one with no room is left out): beside its own dot, never nearer
- *  another named dot than its own, nor plainly nearer any other dot (a meeting's pair aside); off
- *  every dot, name and `blocked` (the pill, the keys, the caption), inside `view`; the side off
- *  the tracks first. A long name that finds no room in one line tries two (`sizes[1]`). */
+ *  its name, in the order given; one with no room is left out). A name sits against its own dot,
+ *  on the side clearest of other dots, centred or running off it, in one line or two (`sizes[1]`,
+ *  its `rows` each line's width): never over a dot, a name or `blocked` (the pill, the keys, the
+ *  caption), inside `view`; never as near another named dot as its own (a meeting's pair: only
+ *  nearer its own) nor reading as much as that dot's (beside an end of its row, or above or below
+ *  near its middle); an unnamed dot that would read as much as its own only where nothing clearer
+ *  is left. Off the tracks where it can. `run`: a stretch of one line in order, every station
+ *  named (Tartib's answer): those names stand off the line, the one with the fewest places left
+ *  first, each taking the place that costs the names still to come least. */
+type Named = ScreenDot & { sizes: { w: number; h: number; rows?: number[] }[] };
 export function placeStationNames(
-	names: (ScreenDot & { sizes: { w: number; h: number }[] })[],
+	names: Named[],
 	dots: ScreenDot[],
 	tracks: Spot[],
 	view: Box,
-	blocked: Box[]
+	blocked: Box[],
+	run: readonly string[] = []
 ) {
+	type Place = { box: Box; score: number; lines: number };
 	const named = new Set(names.map((n) => n.slug));
+	const at = new Map(dots.map((d) => [d.slug, d]));
+	// a run station's way along its line, from the station before it to the one after
+	const along = new Map<string, Spot>();
+	run.forEach((slug, i) => {
+		const a = at.get(run[i - 1] ?? slug),
+			b = at.get(run[i + 1] ?? slug),
+			len = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
+		if (a && b && len) along.set(slug, { x: (b.x - a.x) / len, y: (b.y - a.y) / len });
+	});
+	// the run's own line, dot to dot, every 3 pixels
+	const runTrack = run.flatMap((slug, i) => {
+		const a = at.get(slug),
+			b = at.get(run[i + 1]);
+		if (!a || !b) return [];
+		const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 3));
+		return Array.from({ length: steps }, (_, j) => ({
+			x: a.x + ((b.x - a.x) * j) / steps,
+			y: a.y + ((b.y - a.y) * j) / steps
+		}));
+	});
 	const taken: Box[] = [];
-	const out: (Spot & { slug: string; lines: number })[] = [];
-	for (const n of names) {
-		const tries = [false, true].flatMap((loose) =>
-			n.sizes.map((size, i) => ({ size, loose, lines: i + 1 }))
-		);
-		for (const { size, loose, lines } of tries) {
-			const box = besideDot(n, size, loose);
-			if (!box) continue;
-			taken.push(box);
-			out.push({ slug: n.slug, x: box.x + box.w / 2, y: box.y + box.h / 2, lines });
-			break;
-		}
+	const spots = new Map<string, Spot & { slug: string; lines: number }>();
+	const options = names.map(places);
+	const clear = (a: Box, b: Box) => !overlap({ x: b.x - 2, y: b.y - 2, w: b.w + 4, h: b.h + 4 }, a);
+	const free = (i: number) => options[i].filter(({ box }) => taken.every((b) => clear(box, b)));
+	const put = (i: number, others: number[] = []) => {
+		// the best place, counting what it costs the names still to come (a run's names)
+		const theirs = others.map(free);
+		const cost = ({ box, score }: Place) =>
+			score +
+			theirs.reduce((sum, list) => {
+				const left = list.find((o) => clear(o.box, box));
+				return list.length ? sum + Math.min(10, (left?.score ?? Infinity) - list[0].score) : sum;
+			}, 0);
+		const best = free(i)
+			.slice(0, 24)
+			.reduce<Place | undefined>((a, b) => (!a || cost(b) < cost(a) ? b : a), undefined);
+		if (!best) return;
+		const { box, lines } = best;
+		taken.push(box);
+		spots.set(names[i].slug, {
+			slug: names[i].slug,
+			x: box.x + box.w / 2,
+			y: box.y + box.h / 2,
+			lines
+		});
+	};
+	const onRun = names.map((n) => along.has(n.slug));
+	names.forEach((_, i) => onRun[i] || put(i));
+	let left = names.flatMap((_, i) => (onRun[i] ? [i] : []));
+	while (left.length) {
+		const counts = left.map((i) => free(i).length);
+		const next = left[counts.indexOf(Math.min(...counts))];
+		left = left.filter((i) => i !== next);
+		put(next, left);
 	}
-	return out;
+	return names.flatMap((n) => spots.get(n.slug) ?? []);
 
-	// the best free box round the dot; `loose`: other unnamed dots may be as near as its own
-	function besideDot(n: ScreenDot, { w, h }: { w: number; h: number }, loose: boolean) {
-		let best: { box: Box; score: number } | undefined;
-		for (const [ring, extra] of [
-			[0, 0],
-			[1, 6],
-			[2, h + 2]
-		])
-			for (const [dx, dy, preference] of SIDES) {
-				const d = n.r + 3 + extra,
-					corner = dx && dy ? 0.7 : 1;
-				const box = {
-					x: n.x + dx * (d * corner + w / 2) - w / 2,
-					y: n.y + dy * (d * corner + h / 2) - h / 2,
-					w,
-					h
-				};
-				if (
-					box.x < view.x ||
-					box.y < view.y ||
-					box.x + box.w > view.x + view.w ||
-					box.y + box.h > view.y + view.h ||
-					blocked.some((b) => overlap(box, b)) ||
-					taken.some((b) => overlap(box, b))
-				)
-					continue;
-				const own = away(n, box),
-					ownGap = gap(n, box).y,
-					middle = { x: box.x + w / 2, y: box.y + h / 2 },
-					ownMiddle = Math.hypot(n.x - middle.x, n.y - middle.y);
-				let score = preference + ring * 1.5,
-					fair = true;
-				for (const o of dots) {
-					if (o.slug === n.slug) continue;
-					const far = away(o, box),
-						{ x: gx, y: gy } = gap(o, box);
-					// another dot the name could be read as: about as near as its own, on the name's
-					// row by one of its ends, under or over it, or (at a corner) nearer its middle
-					const doubt =
-						far < own + 6 ||
-						(gy <= 3 && gx < 24) ||
-						(gx === 0 && gy < ownGap + 10) ||
-						(!!dx && !!dy && Math.hypot(o.x - middle.x, o.y - middle.y) < ownMiddle);
-					if (!doubt) continue;
-					// a meeting's two dots side by side: the name only nearer its own; any other named
-					// dot never; an unnamed one only when loose, as a doubt
-					const pair = Math.hypot(o.x - n.x, o.y - n.y) < n.r + o.r + 4;
-					if (far < o.r + 1 || (pair ? far <= own : named.has(o.slug) || !loose)) fair = false;
-					else score += 3;
-				}
-				if (!fair) continue;
-				const inside = tracks.filter(
-					(t) => t.x > box.x && t.x < box.x + box.w && t.y > box.y && t.y < box.y + box.h
-				).length;
-				score += Math.min(4, inside * 0.4);
-				if (!best || score < best.score) best = { box, score };
-			}
-		return best?.box;
+	// every place round the dot that reads as its own, best first
+	function places(n: Named) {
+		const out: Place[] = [];
+		const way = along.get(n.slug);
+		n.sizes.forEach(({ w, h, rows }, k) => {
+			for (const [ring, extra] of [
+				[0, 0],
+				[1, 6],
+				[2, h + 2]
+			])
+				for (const [dx, dy, preference] of SIDES)
+					// above or below: centred on the dot, or running off either side of it
+					for (const shift of dx ? [0] : [0, w / 2 - 7, 7 - w / 2]) {
+						if (shift && w < 30) continue;
+						const d = n.r + 3 + extra,
+							corner = dx && dy ? 0.7 : 1;
+						const box = {
+							x: n.x + dx * (d * corner + w / 2) - w / 2 + shift,
+							y: n.y + dy * (d * corner + h / 2) - h / 2,
+							w,
+							h
+						};
+						if (
+							box.x < view.x ||
+							box.y < view.y ||
+							box.x + box.w > view.x + view.w ||
+							box.y + box.h > view.y + view.h ||
+							blocked.some((b) => overlap(box, b))
+						)
+							continue;
+						// the gap from the name to a dot: on one of its rows, to that row's letters
+						const middle = box.x + w / 2;
+						const reach = (o: Spot) => {
+							const { x: gx, y: gy } = gap(o, box);
+							if (gy > 4 || !gx) return { gap: Math.hypot(gx, gy), row: false };
+							const row =
+								rows?.[
+									Math.min(
+										rows.length - 1,
+										Math.max(0, Math.floor(((o.y - box.y) / h) * rows.length))
+									)
+								] ?? w;
+							return { gap: Math.abs(o.x - middle) - row / 2, row: true };
+						};
+						// how strongly a dot reads as the name's: the nearer, the stronger; above or below
+						// it, the further from its middle the weaker
+						const pull = (o: ScreenDot, halo = 0) => {
+							const { gap: g, row } = reach(o);
+							return g - halo + (row ? 0 : Math.abs(o.x - middle) / 2);
+						};
+						// a lit dot's halo is part of it
+						const own = away(n, box),
+							mine = pull(n, n.r - 5);
+						let score = preference + ring * 3 + k * 0.8 + (shift ? 0.5 : 0),
+							fair = true;
+						for (const o of dots) {
+							if (o.slug === n.slug) continue;
+							const gapTo = reach(o).gap;
+							const pair = Math.hypot(o.x - n.x, o.y - n.y) < n.r + o.r + 4;
+							const doubt = !pair && pull(o) < mine + 4;
+							// never over a dot; a meeting's dots side by side: only nearer its own; never as
+							// near another named dot, nor about as strongly another named dot's as its own
+							fair =
+								gapTo >= o.r + 1 &&
+								(pair
+									? gapTo > own
+									: !(named.has(o.slug) && (gapTo <= Math.max(own, own - n.r + 6) || doubt)));
+							if (!fair) break;
+							// an unnamed dot about as strongly its: only where nothing clearer is left
+							if (doubt) score += 12;
+							// another dot close by: a clearer side is better
+							score += Math.max(0, 16 - gapTo) * 0.25;
+						}
+						if (!fair) continue;
+						const inside = (t: Spot) =>
+							t.x > box.x && t.x < box.x + w && t.y > box.y && t.y < box.y + h;
+						if (way) {
+							// a run's name stands off its line, not along it, and off it where it can
+							score += (2.5 * Math.abs(dx * way.x + dy * way.y)) / Math.hypot(dx, dy);
+							const over = runTrack.filter(
+								(t) =>
+									t.x > box.x + 2 && t.x < box.x + w - 2 && t.y > box.y + 2 && t.y < box.y + h - 2
+							).length;
+							score += Math.min(6, over * 1.5);
+						}
+						score += Math.min(4, tracks.filter(inside).length * 0.4);
+						out.push({ box, score, lines: k + 1 });
+					}
+		});
+		return out.sort((a, b) => a.score - b.score);
 	}
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	drawnStations,
 	lineShort,
 	metroClock,
 	metroFace,
@@ -7,6 +8,7 @@ import {
 	metroItem,
 	metroJudge,
 	metroKind,
+	metroKnown,
 	metroPickNames,
 	metroQuestion,
 	metroRight,
@@ -172,6 +174,117 @@ describe('metro stations', () => {
 			{ x: 0, y: 760, w: 390, h: 84 }
 		]);
 		expect(spots.map((s) => s.slug)).toEqual(['Chorsu', 'Tinchlik', 'G‘afur G‘ulom']);
+	});
+	// A box round each placed name, and the gap from a dot to it.
+	const boxOf = (
+		spot: { x: number; y: number; lines: number },
+		sizes: { w: number; h: number }[]
+	) => {
+		const { w, h } = sizes[spot.lines - 1];
+		return { x: spot.x - w / 2, y: spot.y - h / 2, w, h };
+	};
+	const gapTo = (p: { x: number; y: number }, b: Rect) =>
+		Math.hypot(Math.max(b.x - p.x, 0, p.x - b.x - b.w), Math.max(b.y - p.y, 0, p.y - b.y - b.h));
+	it('names every station of a whole line, each at its own dot (Tartib’s Chilonzor line)', () => {
+		// the phone's answer, the line framed as wide as the screen allows: [name, x, y, one line's
+		// width, two lines' width, each line's width]
+		const line = [
+			['buyuk-ipak-yoli', 371, 170, 98, 58, 42, 58],
+			['pushkin', 322, 186, 51],
+			['hamid-olimjon', 282, 199, 89, 49, 42, 49],
+			['amir-temur-xiyoboni', 249, 219, 125, 71, 71, 57],
+			['mustaqillik-maydoni', 217, 209, 121, 68, 68, 56],
+			['paxtakor', 174, 199, 58],
+			['xalqlar-dostligi', 143, 221, 95, 52, 46, 52],
+			['milliy-bog', 124, 251, 66, 36, 36, 32],
+			['novza', 91, 292, 42],
+			['mirzo-ulugbek', 63, 325, 92, 57, 38, 57],
+			['chilonzor', 43, 353, 60],
+			['olmazor', 20, 416, 53],
+			['choshtepa', 20, 481, 69],
+			['ozgarish', 41, 519, 61],
+			['sergeli', 54, 543, 46],
+			['yangihayot', 68, 568, 71],
+			['chinor', 81, 592, 44]
+		] as const;
+		const dots = line.map(([slug, x, y]) => ({ slug, x, y, r: 5 }));
+		const names = line.map(([, , , one, two, a, b], i) => ({
+			...dots[i],
+			sizes: [{ w: one, h: 16 }, ...(two ? [{ w: two, h: 30, rows: [a!, b!] }] : [])]
+		}));
+		const blocked = [
+			{ x: 0, y: 0, w: 390, h: 68 },
+			{ x: 0, y: 694, w: 390, h: 150 },
+			...dots.map(({ x, y, r }) => ({ x: x - r, y: y - r, w: 2 * r, h: 2 * r }))
+		];
+		const spots = placeStationNames(
+			names,
+			dots,
+			[],
+			{ x: 4, y: 4, w: 382, h: 836 },
+			blocked,
+			dots.map((d) => d.slug)
+		);
+		expect(spots.map((s) => s.slug).sort()).toEqual(dots.map((d) => d.slug).sort());
+		const boxes = spots.map((spot) => {
+			const n = names.find((x) => x.slug === spot.slug)!;
+			const box = boxOf(spot, n.sizes);
+			expect(box.x).toBeGreaterThanOrEqual(4);
+			expect(box.x + box.w).toBeLessThanOrEqual(386);
+			for (const b of blocked)
+				expect(
+					box.x < b.x + b.w && b.x < box.x + box.w && box.y < b.y + b.h && b.y < box.y + box.h
+				).toBe(false);
+			// against its own dot, nearer it than any other
+			const own = gapTo(n, box);
+			expect(own).toBeLessThanOrEqual(8.5);
+			for (const o of dots) if (o.slug !== n.slug) expect(gapTo(o, box)).toBeGreaterThan(own);
+			return box;
+		});
+		for (const [i, a] of boxes.entries())
+			for (const b of boxes.slice(i + 1))
+				expect(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h).toBe(
+					false
+				);
+	});
+	it('sets the asked station’s name against its own dot, on the side with no other dot', () => {
+		// Qo‘shnilar asks Mustaqillik Maydoni on a phone: its dot lit (its halo), the junctions round it
+		const near = [
+			['mustaqillik-maydoni', 202, 430],
+			['hamid-olimjon', 302, 415],
+			['amir-temur-xiyoboni', 251, 446],
+			['paxtakor', 136, 415],
+			['gafur-gulom', 99, 361],
+			['alisher-navoiy', 136, 406],
+			['ozbekiston', 132, 445],
+			['kosmonavtlar', 176, 484],
+			['oybek', 215, 522],
+			['mingorik', 219, 514],
+			['yunus-rajabiy', 254, 436],
+			['abdulla-qodiriy', 248, 400],
+			['minor', 254, 365]
+		] as const;
+		const dots = near.map(([slug, x, y], i) => ({ slug, x, y, r: i ? 5 : 9 }));
+		const asked = {
+			...dots[0],
+			sizes: [
+				{ w: 121, h: 16 },
+				{ w: 68, h: 30, rows: [68, 56] }
+			]
+		};
+		const [spot] = placeStationNames([asked], dots, [], { x: 4, y: 4, w: 382, h: 836 }, [
+			{ x: 0, y: 0, w: 390, h: 107 },
+			{ x: 0, y: 758, w: 390, h: 86 },
+			...dots.map(({ x, y, r }) => ({ x: x - r, y: y - r, w: 2 * r, h: 2 * r }))
+		]);
+		const box = boxOf(spot, asked.sizes);
+		// above it, touching its halo; every other dot further from the name than its halo is
+		expect(box.y + box.h).toBeLessThan(asked.y);
+		expect(box.x).toBeLessThan(asked.x);
+		expect(box.x + box.w).toBeGreaterThan(asked.x);
+		const halo = gapTo(asked, box) - asked.r;
+		expect(halo).toBeLessThanOrEqual(3.5);
+		for (const o of dots.slice(1)) expect(gapTo(o, box) - o.r).toBeGreaterThan(halo);
 	});
 	it('opens the first incomplete step, or the final step when all are passed', () => {
 		const passed = { known: 50, count: 50 },
@@ -387,6 +500,63 @@ describe('the metro steps', () => {
 			lines: ['chilonzor', 'ozbekiston']
 		});
 		expect(metroFace(net, 'metroorder-chilonzor-2-5')?.stretch?.stations).toHaveLength(4);
+	});
+	it('keeps Tartib’s wrong name red once its line has filled, and draws its line’s dots alone', () => {
+		const order = metroQuestion(net, 'metroorder-chilonzor-2-5');
+		if (order?.kind !== 'order') throw new Error('order');
+		const stretch = ['metro-b', 'metro-c', 'metro-d', 'metro-e'];
+		// learning: a wrong name (metro-e) shook, then every name went in
+		expect(
+			questionScene(net, order, { phase: 'wrong', taps: stretch, miss: 'metro-e' })
+		).toMatchObject({
+			found: ['metro-b', 'metro-c', 'metro-d'],
+			wrong: ['metro-e'],
+			blink: [],
+			named: stretch
+		});
+		const asked = questionScene(net, order, { phase: 'ask', taps: ['metro-b'] });
+		expect(drawnStations(net, asked).map((s) => s.slug)).toEqual([
+			'metro-a',
+			'metro-b',
+			'metro-c',
+			'metro-d',
+			'metro-e',
+			'metro-f'
+		]);
+		expect(drawnStations(net)).toHaveLength(11);
+		// a whole line framed as wide as the screen allows, a stretch as any other question
+		expect(asked.fill).toBeUndefined();
+		const whole = metroQuestion(net, 'metroorder-ozbekiston');
+		if (whole?.kind !== 'order') throw new Error('whole');
+		expect(questionScene(net, whole, { phase: 'right', taps: [] }).fill).toBe(0.9);
+	});
+	it('frames Qo‘shnilar’s question as its answer: the station and two each side', () => {
+		const side = metroQuestion(net, 'metroside-c');
+		if (side?.kind !== 'side') throw new Error('side');
+		const frame = ['metro-c', 'metro-a', 'metro-b', 'metro-d', 'metro-e'];
+		expect(questionScene(net, side, { phase: 'ask', taps: [] }).frame).toEqual(frame);
+		expect(questionScene(net, side, { phase: 'right', taps: [] }).frame).toEqual(frame);
+	});
+	it('turns gold what each known item teaches, the same rule on every step', () => {
+		const known = (id: string) => ({ id, known: true });
+		// Tartib: a stretch's every station; a whole line, the whole line
+		expect(
+			metroKnown(net, [known('metroorder-chilonzor-2-5'), { id: 'metroorder-halqa', known: false }])
+		).toEqual(['metro-b', 'metro-c', 'metro-d', 'metro-e']);
+		expect(metroKnown(net, [known('metroorder-ozbekiston')])).toEqual([
+			'metro-g',
+			'metro-h',
+			'metro-i'
+		]);
+		// Kesishmalar: a meeting's two stations, either way it was asked
+		expect(
+			metroKnown(net, [known('metromeet-chilonzor-ozbekiston'), known('metropair-j')])
+		).toEqual(['metro-b', 'metro-h', 'metro-j', 'metro-f']);
+		// the other steps: the station itself
+		expect(
+			metroKnown(net, ['metroline-c', 'metro-c', 'metroname-d', 'metroside-e'].map(known))
+		).toEqual(['metro-c', 'metro-d', 'metro-e']);
+		expect(metroKnown(net, [known('bus-131')])).toEqual([]);
 	});
 	it('cuts a stretch of the track between two stations', () => {
 		const line = {
