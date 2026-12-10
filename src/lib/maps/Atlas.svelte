@@ -333,7 +333,7 @@
 			y: head + free / 2 - (routeBox.y + routeBox.h / 2) * k
 		};
 	});
-	const view = $derived({
+	const cameraKey = $derived({
 		area,
 		reset,
 		width,
@@ -341,11 +341,11 @@
 		home,
 		station: learn && browse ? metroActive : ''
 	});
-	let previous: typeof view | undefined;
+	let previous: typeof cameraKey | undefined;
 	$effect(() => {
 		if (!fitWidth || !width || !height) return;
 		const last = previous;
-		previous = view;
+		previous = cameraKey;
 		const jump = !!last && isWorldArea(last.area.slug) !== world;
 		const target = focus ?? home;
 		untrack(() => {
@@ -355,7 +355,7 @@
 				const resized = width !== last.width || height !== last.height;
 				// A fresh station requests focus; dismissing it on the same drawing requests home.
 				const keep = focus
-					? view.station && last.station === view.station && (resized || !destination)
+					? cameraKey.station && last.station === cameraKey.station && (resized || !destination)
 					: destination !== last.home && (!last.station || last.area !== area);
 				if (keep) {
 					cancelAnimationFrame(frame);
