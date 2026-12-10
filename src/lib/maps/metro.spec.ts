@@ -63,9 +63,9 @@ describe('metro stations', () => {
 		expect(nearby('6')).toEqual(['2', '3', '4', '5']);
 		expect(stationInfo(map, 'a', true)?.neighbours.map((s) => s.slug)).toEqual(['b', 'c']);
 	});
-	it('includes the answer and the nearest dots across all lines', () => {
-		expect(nearestStations(map, 'b', 2)).toEqual(['b', 'd']);
-		expect(nearestStations(map, 'b', 4)).toEqual(['b', 'd', 'a', 'c']);
+	it('includes the answer and the nearest dots across all lines, never its twin at a meeting', () => {
+		expect(nearestStations(map, 'b', 2)).toEqual(['b', 'a']);
+		expect(nearestStations(map, 'b', 4)).toEqual(['b', 'a', 'c', 'e']);
 	});
 	// Each named station's name beside its own dot: inside the view, off every dot, name and
 	// cover, and nearer its own dot than any other named one.
@@ -344,7 +344,7 @@ describe('the metro steps', () => {
 	});
 	it.each([
 		['a', ['b', 'c', 'd', 'h', 'g', 'i']], // end: fill from the nearest other line
-		['b', ['a', 'c', 'd', 'h', 'e', 'g']], // meeting: the pair before the third stop
+		['b', ['a', 'c', 'd', 'g', 'i', 'e']], // meeting: never its twin h; h's own neighbours before the third stop
 		['c', ['b', 'd', 'a', 'e', 'f', 'h']] // middle: both sides of the asked station
 	] as const)('offers six neighbour keys in priority order for %s', (asked, choices) => {
 		const q = metroQuestion(net, `metroside-${asked}`);

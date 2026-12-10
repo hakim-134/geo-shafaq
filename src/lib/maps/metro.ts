@@ -69,8 +69,13 @@ export function stationInfo(map: MetroMap | undefined, slug: string, quizReveal 
 	}
 }
 
+/** The station and its nearest others, never its twin at a meeting: at the city's scale the two
+ *  are one dot, so naming the other is no mistake (the review, 2026-12-10). */
 export function nearestStations(map: MetroMap, slug: string, count: number) {
-	const tiles = map.lines.flatMap((line) => line.stations.map((s) => ({ slug: s.slug, label: s })));
+	const twin = meetingPair(map, slug);
+	const tiles = map.lines.flatMap((line) =>
+		line.stations.filter((s) => s.slug !== twin).map((s) => ({ slug: s.slug, label: s }))
+	);
 	return neighbours(tiles, slug, count).map((s) => s.slug);
 }
 
@@ -107,6 +112,12 @@ export function meetingPair(map: MetroMap, slug: string) {
 	return map.meetings.find((pair) => pair.includes(slug))?.find((s) => s !== slug);
 }
 
+function twinNeighbours(map: MetroMap, slug: string) {
+	const twin = meetingPair(map, slug);
+	const at = twin ? lineOf(map, twin) : undefined;
+	return at ? [at.line.stations[at.i - 1]?.slug, at.line.stations[at.i + 1]?.slug] : [];
+}
+
 /** The six name keys for Qo‘shnilar, in priority order before the session shuffles them. */
 export function neighbourChoices(map: MetroMap, q: Extract<MetroQuestion, { kind: 'side' }>) {
 	const { line, station } = q;
@@ -115,7 +126,8 @@ export function neighbourChoices(map: MetroMap, q: Extract<MetroQuestion, { kind
 	for (const slug of [
 		line.stations[i - 2]?.slug,
 		line.stations[i + 2]?.slug,
-		meetingPair(map, station.slug),
+		// its twin at a meeting is not offered (the same dot); the twin's own neighbours are
+		...twinNeighbours(map, station.slug),
 		line.stations[i - 3]?.slug,
 		line.stations[i + 3]?.slug
 	]) {
