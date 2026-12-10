@@ -2,7 +2,7 @@
 
 <script lang="ts">
 	import { tx } from '#lib/i18n/index.svelte.js';
-	import { stationInfo, stretchTrack, type MetroMap, type MetroScene } from './metro.js';
+	import { bareLine, stationInfo, stretchTrack, type MetroMap, type MetroScene } from './metro.js';
 
 	let {
 		map,
@@ -35,7 +35,11 @@
 	} = $props();
 	const group = $derived(scene ? undefined : stationInfo(map, active, neighbours && !browse));
 	const stations = $derived(
-		map.lines.flatMap((line) => line.stations.map((station, index) => ({ station, line, index })))
+		map.lines.flatMap((line) =>
+			bareLine(line.slug, scene)
+				? []
+				: line.stations.map((station, index) => ({ station, line, index }))
+		)
 	);
 	const has = (list: string[] | undefined, slug: string) => !!list?.includes(slug);
 	const isMain = (slug: string) => (scene ? has(scene.lit, slug) : slug === active);
@@ -89,11 +93,20 @@
 	{/each}
 	{#if stretch?.d}<path class="stretch" d={stretch.d} style:--colour={stretch.colour} />{/if}
 	{#if !face || known || scene?.bars}
+		<!-- a meeting known (both its stations gold): a gold capsule round its two dots -->
 		{#each map.meetings as [a, b]}
 			{@const from = bySlug.get(a)}
 			{@const to = bySlug.get(b)}
-			{#if from && to && (!face || known || has(scene?.bars, a))}<line
+			{@const gold = has(known, a) && has(known, b)}
+			{#if from && to && (!face || known || has(scene?.bars, a))}{#if gold}<line
+						class="known-edge"
+						x1={from.x}
+						y1={from.y}
+						x2={to.x}
+						y2={to.y}
+					/>{/if}<line
 					class:lit={has(scene?.bars, a) || has(scene?.bars, b)}
+					class:gold
 					x1={from.x}
 					y1={from.y}
 					x2={to.x}
@@ -200,9 +213,24 @@
 		stroke: var(--gold);
 		stroke-width: 5;
 	}
+	/* a known meeting: a gold capsule on a deep edge, its two dots inside */
+	line.gold {
+		stroke: var(--gold);
+		stroke-width: 10;
+	}
+	line.known-edge {
+		stroke: var(--ring-deep);
+		stroke-width: 13;
+	}
 	.face line,
 	.face path {
 		stroke-width: 1.5;
+	}
+	.face line.gold {
+		stroke-width: 5;
+	}
+	.face line.known-edge {
+		stroke-width: 6.5;
 	}
 	/* Tartib: the asked stretch bold, the rest of its line a thin trace */
 	path.thin {

@@ -36,6 +36,7 @@
 		metroClock,
 		metroFace,
 		metroGroups,
+		metroKnown,
 		metroQuestion,
 		metroRight,
 		nearestStations,
@@ -209,9 +210,7 @@
 	);
 	const known = $derived(returned?.known ?? items.filter((i) => i.known).length);
 	const best = $derived(returned?.bests.find((b) => b.size === levelSize) ?? previous);
-	const knownStations = $derived(
-		metro ? items.filter((i) => i.known).map((i) => i.place ?? i.id) : []
-	);
+	const knownStations = $derived(metro ? metroKnown(metro, items) : []);
 	const placeName = (slug: string) =>
 		tx(area.names[slug] ?? byPlace[slug]?.name ?? byStation[slug]?.name);
 	const scene = $derived(
@@ -466,7 +465,9 @@
 				if (live) showToast(t('err_network'));
 			}
 		);
-		phase = stepRight ? 'right' : 'wrong';
+		// a two-step place found after a wrong part shows where it is (the map); Tartib's line filled
+		// after a wrong name is still a miss: its verdict is the ✗, as the result lists it
+		phase = (order ? right : stepRight) ? 'right' : 'wrong';
 		if (right) sfxLearned();
 		if (partStep && mode === 'test') {
 			timer = setTimeout(() => {

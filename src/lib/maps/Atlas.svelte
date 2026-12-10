@@ -11,6 +11,7 @@
 	import { bounds, CITY, REGION, WORLD, isWorldArea, type Area, type quizParts } from './area.js';
 	import MetroLayer from './MetroLayer.svelte';
 	import {
+		drawnStations,
 		placeStationNames,
 		stationInfo,
 		stationLabel,
@@ -286,7 +287,7 @@
 					home.k,
 					Math.min(
 						home.k * 18,
-						(width * 0.55) / Math.max(0.01, bounds.w),
+						(width * (scene?.fill ?? 0.55)) / Math.max(0.01, bounds.w),
 						(free - 68) / Math.max(0.01, bounds.h)
 					)
 				);
@@ -598,7 +599,7 @@
 	// every station's dot on the screen at rest (a lit one with its halo), and the tracks there
 	const stationDots = $derived.by((): ScreenDot[] => {
 		if (!metro || !still) return [];
-		return stations.map((station) => {
+		return drawnStations(metro, scene).map((station) => {
 			const p = onMap(station);
 			const r = station.slug === metroActive || scene?.lit?.includes(station.slug) ? 9 : 5;
 			return { slug: station.slug, x: p.x * still.k + still.x, y: p.y * still.k + still.y, r };
@@ -653,7 +654,12 @@
 				(x, y) => Math.max(...x.map(wide)) - Math.max(...y.map(wide))
 			)[0] ?? [name, ''];
 			return b
-				? { two: `${a}\n${b}`, w: Math.max(wide(a), wide(b)), h: 2 * fontSize + 6 }
+				? {
+						two: `${a}\n${b}`,
+						w: Math.max(wide(a), wide(b)),
+						h: 2 * fontSize + 6,
+						rows: [wide(a), wide(b)]
+					}
 				: undefined;
 		};
 		const dots = new Map(stationDots.map((d) => [d.slug, d]));
@@ -684,7 +690,8 @@
 				stationDots,
 				metroTracks,
 				{ x: 4, y: 4, w: width - 8, h: height - 8 },
-				blocked
+				blocked,
+				scene?.stretch?.stations
 			);
 			const placed = spots.map((spot): MapName => {
 				const { slug, name, two, sizes } = beside.find((b) => b.slug === spot.slug)!;

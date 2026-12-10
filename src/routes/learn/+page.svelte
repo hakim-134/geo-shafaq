@@ -16,6 +16,7 @@
 	import {
 		isMetroTopic,
 		metroKind,
+		metroKnown,
 		metroMap,
 		metroTopics,
 		openingStep,
@@ -248,9 +249,7 @@
 					{metro}
 					metroActive={station?.station.slug}
 					metroReveal={!!station}
-					knownStations={metro
-						? quiz?.items.filter((i) => i.known).map((i) => i.place ?? i.id)
-						: undefined}
+					knownStations={metro ? metroKnown(metro, quiz?.items ?? []) : undefined}
 					selected={peek}
 					{caption}
 					{captionHint}

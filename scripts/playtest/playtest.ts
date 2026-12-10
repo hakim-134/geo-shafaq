@@ -3304,6 +3304,33 @@ async function coveredDots(p: Player, framed: 'all' | 'stretch' | 'marked') {
 	}, framed);
 }
 
+/** Whether a station's name sits against its own dot (its halo, if lit) and no other dot is
+ *  nearer the name than its own: the problem, if not. */
+async function nameAtDot(p: Player, slug: string) {
+	return p.page.evaluate((slug: string) => {
+		const label = document.querySelector(`[data-label="${slug}"]`)?.getBoundingClientRect();
+		const dot = document.querySelector(`.metro circle.hit[data-slug="${slug}"]`);
+		if (!label || !dot) return `${slug} not named`;
+		const gapTo = (c: Element) => {
+			const r = c.getBoundingClientRect(),
+				x = r.x + r.width / 2,
+				y = r.y + r.height / 2;
+			const dx = Math.max(label.left - x, 0, x - label.right),
+				dy = Math.max(label.top - y, 0, y - label.bottom);
+			// from the dot's edge: a lit one's halo is 8 px, a dot 3.3
+			return Math.hypot(dx, dy) - (c.closest('.lit') ? 8 : 3.3);
+		};
+		const own = gapTo(dot);
+		if (own > 8) return `${slug}'s name ${Math.round(own)} px from its dot`;
+		const nearer = [...document.querySelectorAll('.metro circle.hit[data-slug]')].filter(
+			(c) => c !== dot && gapTo(c) <= own
+		);
+		return nearer.length
+			? `${slug}'s name as near ${nearer.map((c) => c.getAttribute('data-slug')).join(', ')}`
+			: '';
+	}, slug);
+}
+
 /** A station's line, its place on it and its neighbours there, from the metro's drawing. */
 function metroStop(drawing: MetroDrawing, slug: string) {
 	const line = drawing.lines.find((l) => l.stations.some((s) => s.slug === slug))!;
@@ -3492,7 +3519,8 @@ async function metro(browser: Browser, view: View, dir: string) {
 			if (Boolean(await p.page.$('[data-result] .misses')) !== practiceMiss)
 				throw new Error(`${step}: unexpected misses on result`);
 			await p.page.waitForFunction(
-				() => document.querySelectorAll('[data-result] .mini .metro .gold').length === 5
+				// five stations gold (a known meeting's capsule is gold too)
+				() => document.querySelectorAll('[data-result] .mini .metro g.gold').length === 5
 			);
 			await shot(`${step}-${mode}-result`);
 			await p.tap(await p.find('[data-result] a[href^="/learn?"]'));
@@ -3518,13 +3546,36 @@ async function metro(browser: Browser, view: View, dir: string) {
 				{},
 				text
 			);
-		async function result(step: string, misses: boolean) {
+		// what is known is gold on the result's small map and on the card's map: each known item's
+		// stations (a stretch's all, a meeting's two), and a known meeting's capsule
+		async function result(step: string, misses: boolean, gold = 0, capsules = 0) {
 			await p.find('[data-result] .mini svg .metro');
 			if (Boolean(await p.page.$('[data-result] .misses')) !== misses)
 				throw new Error(`${step}: unexpected misses on result`);
+			const count = (where: string) =>
+				p.page.evaluate(
+					(where: string) => [
+						document.querySelectorAll(`${where} .metro g.gold`).length,
+						document.querySelectorAll(`${where} .metro line.gold`).length
+					],
+					where
+				);
+			const known = async (where: string, name: string) => {
+				const [dots, bars] = await count(where);
+				if ((gold && dots !== gold) || bars !== capsules)
+					problems.push(
+						`${view.name} metro: ${step} ${name}: ${dots} gold stations, ${bars} gold meetings; want ${gold}, ${capsules}`
+					);
+			};
+			if (gold) await known('[data-result] .mini', 'result');
 			await shot(`${step}-learn-result`);
 			await p.tap(await p.find('[data-result] a[href^="/learn?"]'));
 			await p.find(card(step));
+			if (gold) {
+				await sleep(600);
+				await known('.atlas', 'card');
+				await shot(`${step}-card-known`);
+			}
 		}
 		// Kesishmalar: two lines, tap where they meet; or a meeting station, tap its pair
 		async function meetings() {
@@ -3565,7 +3616,7 @@ async function metro(browser: Browser, view: View, dir: string) {
 				await clear('marked', `meetings-learn-${i}-answer`);
 				await button(/^Davom etish$/i);
 			}
-			await result('meetings', false);
+			await result('meetings', false, 10, 5);
 		}
 		// Qo‘shnilar: each tap on a neighbour fills it green; the first question taps a wrong one
 		async function sides() {
@@ -3576,7 +3627,10 @@ async function metro(browser: Browser, view: View, dir: string) {
 				const near = stop.neighbours.map((s) => s.slug);
 				await p.find(`[data-label="${stop.station.slug}"]`);
 				await shot(`neighbours-learn-${i}-ask`);
-				await clear('all', `neighbours-learn-${i}-ask`);
+				// framed as its answer: the station and two each side, clear of the pill and the keys
+				await clear('marked', `neighbours-learn-${i}-ask`);
+				const astray = await nameAtDot(p, stop.station.slug);
+				if (astray) problems.push(`${view.name} metro: Qo‘shnilar ${i} asks: ${astray}`);
 				// how many are found: a slot a neighbour under the question, none filled yet
 				const slots = await p.page.$$eval('.pill .slots .slot', (els) =>
 					els.map((e) => e.classList.contains('on'))
@@ -3648,18 +3702,62 @@ async function metro(browser: Browser, view: View, dir: string) {
 				}
 				for (const [k, s] of stretch.slice(1).entries()) {
 					await p.tap(await chip(s));
-					await p.find(`.metro .found circle.hit[data-slug="${s}"]`);
-					if (k < stretch.length - 2) await p.find(`[data-label="${s}"]`); // named as it fills
+					// the line filled after a wrong name: that name's dot stays red
+					const last = k === stretch.length - 2;
+					await p.find(
+						`.metro .${i === 1 && last ? 'wrong' : 'found'} circle.hit[data-slug="${s}"]`
+					);
+					if (!last) await p.find(`[data-label="${s}"]`); // named as it fills
 					if (i === 2 && k === 1) await shot('order-learn-2-two');
 				}
 				await pillIs(item.name.uz);
+				// a question with a wrong name is a miss: the ✗, as the result lists it
+				const verdict = await p.page.$eval('.pill .verdict-mark', (e) =>
+					e.classList.contains('miss') ? '✗' : '✓'
+				);
+				if (verdict !== (i === 1 ? '✗' : '✓'))
+					problems.push(`${view.name} metro: Tartib ${i}'s answer shows ${verdict}`);
 				for (const s of stretch) await p.find(`[data-label="${s}"]`);
 				await sleep(400);
 				await shot(i === 1 ? 'order-wrong-reveal' : `order-learn-${i}-answer`);
 				await clear('marked', i === 1 ? 'order-wrong-reveal' : `order-learn-${i}-answer`);
 				await button(/^Davom etish$/i);
 			}
-			await result('order', true);
+			// the five stretches the level asks, each known: their stations gold
+			const known = new Set(
+				quiz.items.slice(0, 5).flatMap((it) => {
+					const [, slug, from, to] = /^metroorder-([a-z]+)-(\d+)-(\d+)$/.exec(it.id)!;
+					return drawing.lines
+						.find((l) => l.slug === slug)!
+						.stations.slice(Number(from) - 1, Number(to))
+						.map((st) => st.slug);
+				})
+			);
+			// and a meeting whose two stations are both known, its capsule
+			const capsules = drawing.meetings.filter(([a, b]) => known.has(a) && known.has(b)).length;
+			await result('order', true, known.size, capsules);
+			// a whole line's answer names every one of its stations, each at its own dot
+			const whole = drawing.lines
+				.find((l) => l.slug === 'chilonzor')!
+				.stations.map((st) => st.slug);
+			await p.go('/learn/metro-order-toshkent?mode=learn&items=metroorder-chilonzor');
+			await p.find('[data-question="1"][data-item="metroorder-chilonzor"]');
+			for (const st of whole.slice(1)) {
+				await p.tap(await p.find(`.order button[data-choice="${st}"]`));
+				await p.find(`.metro .found circle.hit[data-slug="${st}"]`);
+			}
+			await pillIs(drawing.lines.find((l) => l.slug === 'chilonzor')!.name.uz);
+			await sleep(400);
+			const unnamed = [];
+			for (const st of whole) if (!(await p.has(`[data-label="${st}"]`))) unnamed.push(st);
+			if (unnamed.length)
+				problems.push(
+					`${view.name} metro: Tartib's whole Chilonzor line leaves ${unnamed.join(', ')} unnamed`
+				);
+			await shot('order-whole-line-answer');
+			await clear('marked', 'order-whole-line-answer');
+			await p.go('/learn?at=toshkent&quiz=metro-order-toshkent&size=5');
+			await p.find(card('order'));
 		}
 		await p.find('a.friends[href*="quiz=metro-lines-toshkent"][href*="kind=name"]');
 		await play('lines', 'learn');
@@ -3765,7 +3863,8 @@ async function metroRace(browser: Browser, view: View, dir: string) {
 				const near = stop.neighbours.map((s) => s.slug);
 				if (n === 1 && p === host) {
 					await sleep(500);
-					const under = await coveredDots(p, 'all');
+					// framed as its answer: the asked station clear of the pill, the faces and the keys
+					const under = await coveredDots(p, 'marked');
 					if (under.length)
 						problems.push(
 							`${view.name} ${J}: ${under.join(', ')} under the pill, the faces or the keys`
