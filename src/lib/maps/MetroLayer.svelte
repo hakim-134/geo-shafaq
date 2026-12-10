@@ -2,7 +2,13 @@
 
 <script lang="ts">
 	import { tx } from '#lib/i18n/index.svelte.js';
-	import { bareLine, stationInfo, stretchTrack, type MetroMap, type MetroScene } from './metro.js';
+	import {
+		drawsStation,
+		stationInfo,
+		stretchTrack,
+		type MetroMap,
+		type MetroScene
+	} from './metro.js';
 
 	let {
 		map,
@@ -36,9 +42,9 @@
 	const group = $derived(scene ? undefined : stationInfo(map, active, neighbours && !browse));
 	const stations = $derived(
 		map.lines.flatMap((line) =>
-			bareLine(line.slug, scene)
-				? []
-				: line.stations.map((station, index) => ({ station, line, index }))
+			line.stations.flatMap((station, index) =>
+				drawsStation(line.slug, station.slug, scene) ? [{ station, line, index }] : []
+			)
 		)
 	);
 	const has = (list: string[] | undefined, slug: string) => !!list?.includes(slug);
