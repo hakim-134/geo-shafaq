@@ -869,7 +869,7 @@
 {:else if st.phase === 'lobby'}
 	<div class="map-page lobby-page">
 		<div class="lobby-top"><GameBar /></div>
-		<!-- data-fold: the wide map, zoomed in on a phone, folds what is under the map to its first row -->
+		<!-- data-fold: the wide map, zoomed in on a phone, keeps the start row -->
 		<main class="lobby" data-fold>
 			{#if st.duel}
 				<!-- a duel (P1111 5.1): two seats facing each other, VS between them -->
@@ -888,7 +888,7 @@
 					onqr={() => (qrOpen = true)}
 				/>
 			{:else}
-				<section class="players" aria-label={t('players')}>
+				<section class="players" data-map-group="players" aria-label={t('players')}>
 					{#if players.length}
 						<div class="players-count" aria-label={t('players') + ': ' + players.length}>
 							<span aria-hidden="true">👥</span> <b class="d">{fmtNum(players.length)}</b>
@@ -1022,7 +1022,7 @@
 				{#if st.joined}<button class="link-btn leave" onclick={leave}>{t('leave')}</button>{/if}
 			</div>
 
-			<div class="go">
+			<div class="go" data-fold-keep data-map-group={!isHost || !st.joined ? 'waiting' : undefined}>
 				{#if !st.joined}
 					<p class="wait"><span class="spinner"></span>{t('connecting')}</p>
 				{:else if isHost}
@@ -1752,6 +1752,9 @@
 	.go {
 		grid-area: go;
 		width: 100%;
+	}
+	:global(.map-folded) .go:global([data-folding]) {
+		background: none;
 	}
 	.btn-play {
 		width: 100%;

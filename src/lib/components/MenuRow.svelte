@@ -9,12 +9,13 @@
 		label: string;
 		fact?: string;
 		color?: string; // the tile's colour: var(--key), var(--gold), var(--picked), '#0f9aa8' (turquoise, the default)…
+		'data-fold-keep'?: boolean;
 		icon: Snippet;
 	}
-	let { href, label, fact = '', color = '#0f9aa8', icon }: Props = $props();
+	let { href, label, fact = '', color = '#0f9aa8', icon, ...attributes }: Props = $props();
 </script>
 
-<a class="row" {href}>
+<a class="row" {href} {...attributes}>
 	<span class="tile" style:--c={color} aria-hidden="true">{@render icon()}</span>
 	<span class="label">{label}</span>
 	{#if fact}<span class="fact">{fact}</span>{/if}

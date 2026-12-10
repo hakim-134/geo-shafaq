@@ -112,7 +112,7 @@
 								<g clip-path={way === 'usual' ? 'url(#way-box)' : undefined}>
 									<g
 										class="land"
-										transform="translate(60 {way === 'usual' ? 37 : 40}) scale({way === 'usual'
+										transform="translate(60 {way === 'usual' ? 37 : 12}) scale({way === 'usual'
 											? 2.3
 											: 3.6}) translate(-55 -47)"
 									>
@@ -130,13 +130,9 @@
 										height="40"
 										rx="5"
 									/>{:else}
-									<!-- the ground round what floats on the land -->
-									<rect class="halo" x="4" y="2" width="34" height="13" rx="6" />
-									<circle class="halo" cx="17" cy="27" r="9.5" />
-									<circle class="halo" cx="103" cy="27" r="9.5" />
-									<rect class="halo" x="4" y="57" width="112" height="30" rx="8" />
-									<circle class="fab" cx="17" cy="27" r="6" />
-									<circle class="fab" cx="103" cy="27" r="6" />
+									<rect class="title-tile" x="4" y="2" width="34" height="13" rx="6" />
+									<circle class="fab" cx="17" cy="27" r="7" />
+									<circle class="fab" cx="103" cy="27" r="7" />
 									<path class="minus" d="M100 27h6" />
 								{/if}
 								<rect class="title" x="8" y="6" width="26" height="5" rx="2" />
@@ -394,12 +390,11 @@
 	.way .title {
 		fill: var(--on-ground);
 	}
-	.way .halo {
+	.way .title-tile {
 		fill: var(--ground-top);
-		opacity: 0.8;
-		filter: blur(1.5px);
 	}
 	.way .fab {
+		filter: drop-shadow(0 2px 2px var(--shade));
 		fill: var(--panel);
 		stroke: var(--panel-lip);
 		stroke-width: 1.2;

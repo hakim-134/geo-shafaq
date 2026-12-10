@@ -261,7 +261,7 @@
 					{t('err_network')} <button class="chip" onclick={() => retry++}>{t('retry')}</button>
 				</p>
 			{:else if quiz && area}
-				<!-- data-fold: the wide map, zoomed in on a phone, folds the card to its title -->
+				<!-- data-fold: the wide map, zoomed in on a phone, keeps the learn and test actions -->
 				<section
 					class="panel card"
 					data-fold
@@ -318,7 +318,7 @@
 									>{/each}
 							</div>{/if}
 						{#if metro}
-							<div class="metro-steps" data-fold-peek>
+							<div class="metro-steps">
 								<div class="step-title">
 									<button
 										class="icon-btn"
@@ -405,7 +405,7 @@
 								>{/each}
 						</div>
 					{/if}
-					<div class="actions">
+					<div class="actions" data-fold-keep>
 						<a class="btn btn-primary" href={url('learn')}>{t('quizLearn')}</a>
 						<div>
 							<a class="btn btn-ghost on-panel" href={url('test')}>{t('quizTest')}</a>

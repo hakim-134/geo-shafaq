@@ -7,7 +7,7 @@ import {
 	inside,
 	screenInFrame,
 	shift,
-	fogMask,
+	mergeTiles,
 	uiUnion
 } from './wide.js';
 
@@ -37,10 +37,6 @@ describe('uiUnion', () => {
 		const top = { x: 0, y: 0, w: 390, h: 56 },
 			side = { x: 0, y: 56, w: 40, h: 400 };
 		expect(uiUnion([top, side])).toEqual([top, side]);
-	});
-	it('keeps a card’s round corners round the key inside it', () => {
-		const card = { x: 0, y: 0, w: 100, h: 50, r: 24 };
-		expect(uiUnion([{ x: 10, y: 10, w: 20, h: 10, r: 8 }, card])).toEqual([card]);
 	});
 	it('joins a box with one it overlaps almost whole', () => {
 		expect(
@@ -89,19 +85,22 @@ describe('the frame in the screen', () => {
 	});
 });
 
-describe('fogMask', () => {
-	it('is an SVG image, a blurred blot round each box, the size of the screen', () => {
-		const url = fogMask([{ x: 10, y: 20, w: 30, h: 40 }], 390, 844);
-		expect(url.startsWith('url("data:image/svg+xml,')).toBe(true);
-		const svg = decodeURIComponent(url.slice('url("data:image/svg+xml,'.length, -2));
-		expect(svg).toContain('width="390" height="844"');
-		expect(svg).toContain('<feGaussianBlur stdDeviation="4"/>');
-		// the box grows by 7 px (the core of the 12 px margin) before the blur feathers it
-		expect(svg).toContain('<rect x="3.0" y="13.0" width="44.0" height="54.0" rx="7"/>');
+describe('ground tiles', () => {
+	it('merges neighbouring boxes through a bridge in either order', () => {
+		const face = { x: 10, y: 10, w: 48, h: 48 };
+		const name = { x: 69, y: 20, w: 120, h: 20 };
+		const title = { x: 100, y: 51, w: 154, h: 30 };
+		for (const boxes of [
+			[face, title, name],
+			[title, name, face]
+		]) {
+			expect(mergeTiles(boxes)).toEqual([{ x: 10, y: 10, w: 244, h: 71 }]);
+		}
 	});
-	it('makes a round key’s blot round', () => {
-		const url = fogMask([{ x: 0, y: 0, w: 44, h: 44, r: 22 }], 100, 100);
-		expect(decodeURIComponent(url)).toContain('width="58.0" height="58.0" rx="29"');
+	it('leaves separated groups apart and skips empty boxes', () => {
+		const a = { x: 0, y: 0, w: 90, h: 30 };
+		const b = { ...a, x: 107 };
+		expect(mergeTiles([a, b, { ...a, w: 0 }])).toEqual([a, b]);
 	});
 });
 

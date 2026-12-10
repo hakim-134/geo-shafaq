@@ -29,6 +29,7 @@
 	import { mapWide } from '#lib/map-wide.svelte.js';
 	import {
 		clampAxis,
+		clip,
 		inflate,
 		inScrollingPage,
 		inside as within,
@@ -37,8 +38,7 @@
 		releasePage,
 		screenInFrame,
 		shift,
-		fogMask,
-		type Box
+		type GroundTile
 	} from './wide.js';
 	import { foldPage } from './fold.js';
 
@@ -147,7 +147,7 @@
 		frame = 0;
 	// The wide map (P1209 2.1): the drawing spans the whole screen under the page, and this box is
 	// the frame it rests in. At rest the map looks as it does in its box; zoomed in, the land runs
-	// to the screen's own edges and fades out round the page's text and keys. The camera's maths
+	// to the screen's own edges underneath the page's text and keys. The camera's maths
 	// stay in the frame's pixels; the drawing is moved by the frame's place on the screen.
 	let mapEl: HTMLDivElement, stageEl: HTMLDivElement;
 	let paged = $state(false); // the page round the map scrolls (a phone on its side): the usual map
@@ -155,7 +155,8 @@
 	const wideOn = $derived(wideMap && mapWide.on && !paged && measured);
 	let frameAt = $state.raw({ x: 0, y: 0 }); // the frame's top left on the screen
 	let screenSize = $state.raw({ w: 0, h: 0 });
-	let pageRects = $state.raw<Box[]>([]); // the page's text and keys, on the screen
+	let pageRects = $state.raw<Rect[]>([]); // the page's text and keys, on the screen
+	let pageTiles = $state.raw<GroundTile[]>([]);
 	const view = $derived(screenInFrame(frameAt, screenSize)); // the screen, in the frame's pixels
 	const frameBox = $derived({ x: 0, y: 0, w: width, h: height });
 	const shiftAt = $derived(wideOn ? `translate(${frameAt.x} ${frameAt.y})` : undefined);
@@ -442,14 +443,15 @@
 	// What the wide map measures: the frame's place, the screen, the page's text and keys. Again
 	// when the page changes (a question, a panel, a scroll), at most every 120 ms: never per
 	// animation frame.
-	const same = (a: Box[], b: Box[]) =>
+	const same = (a: GroundTile[], b: GroundTile[]) =>
 		a.length === b.length &&
 		a.every(
 			(r, i) =>
 				Math.abs(r.x - b[i].x) < 0.5 &&
 				Math.abs(r.y - b[i].y) < 0.5 &&
 				Math.abs(r.w - b[i].w) < 0.5 &&
-				Math.abs(r.h - b[i].h) < 0.5
+				Math.abs(r.h - b[i].h) < 0.5 &&
+				r.key === b[i].key
 		);
 	$effect(() => {
 		if (!wideMap || !mapWide.on) return;
@@ -472,8 +474,9 @@
 				h = screen.clientHeight;
 			if (w !== screenSize.w || h !== screenSize.h) screenSize = { w, h };
 			const roots = [...document.body.children].filter((el) => !el.hasAttribute('data-map-stage'));
-			const rects = pageUI(roots, { x: 0, y: 0, w, h }, mapEl);
-			if (!same(rects, pageRects)) pageRects = rects;
+			const { obstacles, tiles } = pageUI(roots, { x: 0, y: 0, w, h }, mapEl);
+			if (!same(obstacles, pageRects)) pageRects = obstacles;
+			if (!same(tiles, pageTiles)) pageTiles = tiles;
 			measured = true;
 		}
 		function schedule(now = false) {
@@ -498,7 +501,16 @@
 			childList: true,
 			characterData: true,
 			attributes: true,
-			attributeFilter: ['class', 'hidden', 'open', 'disabled', 'inert', 'aria-hidden', 'aria-busy']
+			attributeFilter: [
+				'class',
+				'data-folding',
+				'hidden',
+				'open',
+				'disabled',
+				'inert',
+				'aria-hidden',
+				'aria-busy'
+			]
 		});
 		const sizes = new ResizeObserver(() => schedule());
 		sizes.observe(mapEl);
@@ -528,27 +540,28 @@
 	const isZoomed = (at: Camera) => at.k > home.k * (browse ? 1 : 1.02);
 	const zoomed = $derived(isZoomed(camera));
 	const out = $derived(wideOn && zoomed); // the wide map, zoomed in: out of its frame
-	// The wide map on a phone, zoomed in by the player's own hands (a pinch, the wheel, a drag;
-	// never a camera that moves by itself to frame a tapped place): the panel under the map (marked
-	// `data-fold` by its page) folds down to its first row; a tap on that row lifts it until the
-	// hands move the map again; back at rest it is up. Never in a quiz, a race or a round: they
-	// mark nothing.
+	// Only a hand gesture on a phone's browse map folds its panel.
 	const narrow = new MediaQuery('max-width: 960px');
-	let byHand = $state(false),
-		lifted = $state(false);
-	const folding = $derived(out && browse && narrow.current && byHand && !lifted);
+	let byHand = $state(false);
+	let fold = $state.raw<ReturnType<typeof foldPage>>();
+	const keptTop = $derived(fold?.kept.y);
+	const folding = $derived(out && browse && narrow.current && byHand);
 	let remeasure = () => {};
 	$effect(() => {
-		if (out) return;
-		byHand = false;
-		lifted = false;
+		if (!out) byHand = false;
 	});
 	$effect(() => {
 		if (!folding) return;
-		const unfold = untrack(() => foldPage(mapEl, () => (lifted = true)));
+		// Measure again when the viewport or the frame changes size while folded.
+		void screenSize;
+		void height;
+		void width;
+		const active = untrack(() => foldPage(mapEl));
+		fold = active;
 		remeasure();
 		return () => {
-			unfold?.();
+			active?.restore();
+			fold = undefined;
 			remeasure();
 		};
 	});
@@ -700,44 +713,44 @@
 			};
 		});
 		const free = { x: 6, y: head, w: width - 12, h: height - foot - head };
-		const placed = placeStops(spots, line, free, [], STOP + 1);
+		const placed = placeStops(spots, line, free, wideObstacles, STOP + 1);
 		return spots.flatMap((s, i) => {
 			const r = placed[i];
-			return r ? [{ ...r, name: s.name, end: s.end, rise: s.rise, dot: s }] : [];
+			return r && !wideObstacles.some((block) => clip(r, block))
+				? [{ ...r, name: s.name, end: s.end, rise: s.rise, dot: s }]
+				: [];
 		});
 	});
-	// the map's own keys over the land (the back square, "−"), in the frame's pixels; and its
-	// source line, which on the wide map zoomed in wears a capsule of its own instead of a fog
-	const mapKeys = $derived.by((): Box[] => {
-		const rects: Box[] = [];
-		if (back) rects.push({ x: inset + 6, y: 6, w: 52, h: 52, r: 18 });
+	// the map's own keys over the land (the back square, "−"), in the frame's pixels; and its source line
+	const mapKeys = $derived.by((): Rect[] => {
+		const rects: Rect[] = [];
+		if (back) rects.push({ x: inset + 6, y: 6, w: 52, h: 52 });
 		if (zoomed && zoomKey)
-			rects.push({ x: width - inset - 56, y: browse ? 12 : height - 56, w: 44, h: 44, r: 22 });
+			rects.push({ x: width - inset - 56, y: browse ? 12 : height - 56, w: 44, h: 44 });
 		return rects;
 	});
-	const ownKeys = $derived(
+	// KADASTR: the credit follows the visible bottom-right corner above the kept row.
+	const creditBox = $derived(
 		(area.credit || metro) && browse
-			? [
-					...mapKeys,
-					{
-						x: width - inset - 8 - creditWidth,
-						y: height - 8 - creditHeight,
-						w: creditWidth,
-						h: creditHeight
-					}
-				]
-			: mapKeys
+			? {
+					x: (keptTop === undefined ? frameAt.x + width - inset : screenSize.w) - 8 - creditWidth,
+					y: (keptTop ?? frameAt.y + height) - 8 - creditHeight,
+					w: creditWidth,
+					h: creditHeight
+				}
+			: undefined
 	);
+	const tileBoxes: GroundTile[] = $derived(
+		creditBox ? [...pageTiles, inflate(creditBox, 4)] : pageTiles
+	);
+	const wideObstacles = $derived.by(() => {
+		if (!namesOut) return [];
+		const rects = [...pageRects, ...tileBoxes].map((r) => inflate(shift(r, frameAt, -1), MARGIN));
+		return rects.concat(mapKeys.map((r) => inflate(r, MARGIN)));
+	});
 	const obstacles = $derived.by(() => {
-		const rects: Rect[] = [];
-		if (namesOut)
-			// the wide map: the page's text and keys and the map's own, each with its soft margin
-			rects.push(
-				...[...pageRects.map((r) => shift(r, frameAt, -1)), ...ownKeys].map((r) =>
-					inflate(r, MARGIN)
-				)
-			);
-		else if (!browse)
+		const rects: Rect[] = [...wideObstacles];
+		if (!namesOut && !browse)
 			rects.push({ x: 0, y: 0, w: width, h: head }, { x: 0, y: height - foot, w: width, h: foot });
 		rects.push(...alongLine(line));
 		for (const { x, y, r } of stationDots) rects.push({ x: x - r, y: y - r, w: 2 * r, h: 2 * r });
@@ -929,33 +942,45 @@
 		return { names, preferBelow: false };
 	});
 	const bubble = $derived(captionAt(camera, layout.preferBelow));
-	// The wide map, zoomed in: the land fades out round the page's text and keys and the map's
-	// own, the caption among them while the camera rests (in a pan it rides along with its place).
-	// The fade is a fog of the ground's own colours over the land, still while the land pans: a
-	// mask on the land would be painted again on every frame, and a phone pans slower with it.
-	let settled = $state.raw<Camera>();
+	// Ask the drawing which tiles actually overlap painted land. The SVG viewport is the
+	// screen in wide mode. Sample during a gesture without walking the page on every frame.
+	let overLand = $state.raw<boolean[]>([]);
+	let sampledAt = -Infinity;
 	$effect(() => {
-		if (!out || touching) return;
-		const at = camera;
-		const timer = setTimeout(() => (settled = at), 150);
+		if (!out) {
+			overLand = [];
+			return;
+		}
+		const boxes = tileBoxes;
+		void camera;
+		void area;
+		const timer = setTimeout(
+			() => {
+				sampledAt = performance.now();
+				const query = svg.createSVGRect();
+				const hits = boxes.map((r) => {
+					query.x = r.x;
+					query.y = r.y;
+					query.width = r.w;
+					query.height = r.h;
+					return svg.getIntersectionList(query, null).length > 0;
+				});
+				if (hits.length !== overLand.length || hits.some((hit, i) => hit !== overLand[i]))
+					overLand = hits;
+			},
+			Math.max(0, sampledAt + 64 - performance.now())
+		);
 		return () => clearTimeout(timer);
 	});
-	const resting = $derived(settled === camera);
-	const ownAt = $derived.by(() => {
-		const rects = [...mapKeys];
-		if (resting && bubble && caption && anchor)
-			rects.push({
-				x: bubble.x - captionWidth / 2,
-				y: bubble.y - captionHeight / 2,
-				w: captionWidth,
-				h: captionHeight,
-				r: captionHint ? 16 : captionHeight / 2
-			});
-		return rects.map((r) => shift(r, frameAt));
+	// Fill the language and theme keys themselves, preserving their own hit areas and corners.
+	$effect(() => {
+		if (!out) return;
+		const keys = tileBoxes.flatMap((r, i) => (r.key && overLand[i] ? [r.key] : []));
+		for (const key of keys) key.setAttribute('data-map-on-land', '');
+		return () => {
+			for (const key of keys) key.removeAttribute('data-map-on-land');
+		};
 	});
-	const fog = $derived(
-		out && screenSize.w ? fogMask([...pageRects, ...ownAt], screenSize.w, screenSize.h) : undefined
-	);
 	// the masks round the neighbours and a continent's cut countries reach the screen's edges too
 	const surroundBox = $derived(out ? view : frameBox);
 	const maskRegion = $derived(wideOn ? view : frameBox);
@@ -1044,20 +1069,13 @@
 			y = clampAxis(y, down, limit.y, limit.y + limit.h, k);
 		}
 		camera = { k, x, y };
-		// the player's own hands moved the map in: the panel under it may fold (again)
+		// the player's own hands moved the map in: the panel under it may fold
 		byHand = true;
-		lifted = false;
 	}
 	function pointerDown(e: PointerEvent) {
 		if (e.button !== 0) return;
-		// the wide map, zoomed in: a touch in the soft margin round the page's text and keys is not
-		// the map's
-		const p0 = { x: e.clientX, y: e.clientY };
-		if (
-			out &&
-			!pointers.size &&
-			[...pageRects, ...ownAt].some((r) => within(p0, inflate(r, MARGIN)))
-		)
+		// Text inside a pass-through wrapper still belongs to the page.
+		if (out && !pointers.size && pageRects.some((r) => within({ x: e.clientX, y: e.clientY }, r)))
 			return;
 		hovered = '';
 		const p = local(e);
@@ -1504,8 +1522,33 @@
 					</g>
 				</svg>
 			{/if}
-			<!-- the wide map, zoomed in: the ground's fog round the page's text and keys -->
-			{#if fog}<div class="fog" style:mask-image={fog}></div>{/if}
+			{#if wideOn}
+				<div class="tile-layer" aria-hidden="true">
+					{#if fold?.panel}
+						<!-- Clipping the panel clips its shadow too. Keep its own elevation under the row. -->
+						<div
+							class="panel fold-shadow"
+							style:left={fold.kept.x + 'px'}
+							style:top={fold.kept.y + 'px'}
+							style:width={fold.kept.w + 'px'}
+							style:height={fold.kept.h + 'px'}
+							style:border-radius={fold.round + 'px'}
+						></div>
+					{/if}
+					{#each tileBoxes as r, i (i)}
+						{#if !r.key && out && overLand[i]}
+							<div
+								class="ground-tile"
+								transition:fade={{ duration: prefersReducedMotion.current ? 0 : 150 }}
+								style:left={r.x + 'px'}
+								style:top={r.y + 'px'}
+								style:width={r.w + 'px'}
+								style:height={r.h + 'px'}
+							></div>
+						{/if}
+					{/each}
+				</div>
+			{/if}
 		</div>
 		{#if caption && anchor}<span
 				class="cap caption"
@@ -1544,7 +1587,10 @@
 		<!-- KADASTR: the source at the tab map's corner; a quiz shows it under its question. -->
 		{#if (area.credit || metro) && browse}<div
 				class="credit"
-				class:cap={out}
+				class:fold-credit={keptTop !== undefined}
+				style:--credit-bottom={keptTop === undefined
+					? undefined
+					: screenSize.h - keptTop + 8 + 'px'}
 				bind:clientWidth={creditWidth}
 				bind:clientHeight={creditHeight}
 			>
@@ -1567,11 +1613,11 @@
 		bottom: 8px;
 		line-height: 1;
 	}
-	/* the wide map zoomed in: the source line on the land in a small capsule of its own */
-	.credit.cap {
-		padding: 3px 9px 4px;
-		border-radius: 999px;
-		box-shadow: inset 0 0 0 1px var(--cap-line);
+	/* KADASTR: keep the link itself in the same position as its tile and label obstacle. */
+	.fold-credit {
+		position: fixed;
+		right: 8px;
+		bottom: var(--credit-bottom);
 	}
 	.osm {
 		color: var(--on-ground-3);
@@ -1595,19 +1641,22 @@
 		position: fixed;
 		z-index: 0;
 	}
-	/* the ground itself (body's background) over the land round the page's text and keys; its own
-	   layer, drawn once, so a pan paints the land alone */
-	.fog {
+	.tile-layer {
 		position: absolute;
 		inset: 0;
+		overflow: clip;
 		pointer-events: none;
-		background:
-			radial-gradient(120% 70% at 60% 45%, var(--ground-glow), transparent 60%),
-			linear-gradient(180deg, var(--ground-top), var(--ground-bot));
-		background-color: var(--ground-bot);
-		mask-size: 100% 100%;
-		mask-repeat: no-repeat;
-		will-change: transform;
+	}
+	.fold-shadow {
+		position: absolute;
+		background: none;
+	}
+	.ground-tile {
+		position: absolute;
+		border-radius: var(--r);
+		background: var(--ground-top);
+		box-shadow: 0 14px 28px var(--shade);
+		pointer-events: auto;
 	}
 	:global(html.map-wide .app) {
 		position: relative;
@@ -1643,6 +1692,9 @@
 		mask-image: none;
 		filter: drop-shadow(0 3px 0 var(--map-shadow));
 	}
+	.stage.wide.out .surround path {
+		pointer-events: visiblePainted;
+	}
 	.stage.wide.browse > svg:not(.names) {
 		--fade-x: 20px;
 		--fade-y: 20px;
@@ -1652,11 +1704,11 @@
 			--fade-x: 0px;
 		}
 	}
-	/* the wide map's fold (fold.ts): the panel's parts slide down, cut to the first row; while a
+	/* the wide map's fold (fold.ts): the panel's parts slide down, cut to the kept row; while a
 	   part is folding the page round it cannot scroll (the slid part would make it) */
 	:global(html.map-wide [data-folding]) {
 		transform: none;
-		clip-path: var(--fold-open);
+		clip-path: inset(-80px round 0px);
 		transition:
 			transform 0.2s var(--out),
 			clip-path 0.2s var(--out);
@@ -1664,6 +1716,12 @@
 	:global(html.map-wide.map-folded [data-folding]) {
 		transform: translateY(var(--fold-y));
 		clip-path: var(--fold-cut);
+	}
+	:global(html.map-folded [data-folding] [inert]) {
+		visibility: hidden;
+	}
+	:global(html.map-folded .page-scroll[data-folding]) {
+		overflow: hidden;
 	}
 	:global(.content:has([data-folding])) {
 		overflow: clip;

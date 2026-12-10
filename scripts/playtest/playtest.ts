@@ -212,27 +212,21 @@ class Player {
 
 	/** A player's tap: a touch on a phone, a click on a laptop. */
 	async tap(el: ElementHandle<Element>) {
-		// the wide map zoomed in on a phone folds the panel to its first row: a tap on that row
-		// brings the panel back first, as a player does
-		const peek = await el.evaluate((e) => {
-			const part = e.closest<HTMLElement>('[data-folding]');
-			if (!part || !document.documentElement.classList.contains('map-folded')) return null;
-			// the part's own row, or (a part folded away whole) the row of its panel's peek
-			const to =
-				part.dataset.foldTo ||
-				[...document.querySelectorAll<HTMLElement>('[data-folding]')]
-					.map((f) => f.dataset.foldTo)
-					.find(Boolean);
-			if (!to) return null;
-			const r = JSON.parse(to) as { x: number; y: number; w: number; h: number };
-			return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+		// Use the visible action directly. A hidden control needs the map's minus key first.
+		const fold = await el.evaluate((e) => {
+			if (
+				!document.documentElement.classList.contains('map-folded') ||
+				!e.closest('[data-folding]')
+			)
+				return;
+			return e.closest('[data-fold-keep]') ? 'kept' : 'hidden';
 		});
-		if (peek) {
-			await this.tapAt(peek.x, peek.y);
-			await sleep(400);
+		if (fold === 'hidden') {
+			await this.tap(await this.find('button.zoom'));
+			await this.page.waitForFunction(() => !document.querySelector('[data-folding]'));
 		}
-		// to the middle of the screen: at an edge the fixed tab bar or keys would take the tap
-		await el.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'nearest' }));
+		if (fold !== 'kept')
+			await el.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'nearest' }));
 		const box = await el.boundingBox();
 		if (!box) throw new Error('nothing to tap: the element is not on screen');
 		await this.tapAt(box.x + box.width / 2, box.y + box.height / 2);
@@ -4029,8 +4023,9 @@ async function wide(browser: Browser, view: View, dir: string) {
 			return r.continue();
 		});
 		page.on('pageerror', (e) => problems.push(`${view.name} wide: page error: ${e}`));
-		// the same quiz questions in both ways, so the two rest pictures can be compared
+		// The same quiz questions in both ways, and a demo street for the folded play key.
 		await page.evaluateOnNewDocument(() => {
+			localStorage.setItem('sg_test_providers', 'demo');
 			let seed = 7;
 			Math.random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 		});
@@ -4084,8 +4079,8 @@ async function wide(browser: Browser, view: View, dir: string) {
 	const state = () =>
 		p.page.evaluate(() => {
 			const stage = document.querySelector('[data-map-stage]');
-			// a folded panel (Keng on a phone, zoomed in) shows only its first row
-			const keys = [...document.querySelectorAll('button, a[href], .panel, nav')]
+			// A folded panel contributes only its visible action row.
+			const keys = [...document.querySelectorAll('button, a[href], .panel, nav, .ground-tile')]
 				.filter((e) => !e.closest('[data-folding]'))
 				.map((e) => e.getBoundingClientRect())
 				.concat(
@@ -4105,7 +4100,7 @@ async function wide(browser: Browser, view: View, dir: string) {
 				spread: stage?.parentElement === document.body,
 				folded: document.documentElement.classList.contains('map-folded'),
 				names: names.length,
-				// a name under a key or a panel (the soft margin aside)
+				// A name under a key, card or ground tile.
 				covered: names.filter((n) =>
 					keys.some(
 						(k) => n.left < k.right && k.left < n.right && n.top < k.bottom && k.top < n.bottom
@@ -4154,7 +4149,24 @@ async function wide(browser: Browser, view: View, dir: string) {
 	}
 	// Keng on a phone folds the panel under a zoomed-in map; never a quiz's, nor on a laptop
 	const folds = (way: string, name: string) => way === 'wide' && view.phone && name !== 'quiz';
+	// A physical tap at the action's current position. This also catches a hidden action
+	// which the general tap helper could otherwise reach by pressing minus first.
+	async function tapKept(selector: string) {
+		const point = await p.page.$eval(selector, (el) => {
+			const r = el.getBoundingClientRect();
+			const x = r.x + r.width / 2,
+				y = r.y + r.height / 2;
+			return el.closest('[data-fold-keep]') && el.contains(document.elementFromPoint(x, y))
+				? { x, y }
+				: null;
+		});
+		if (!point) throw new Error(`the folded action is unreachable: ${selector}`);
+		await p.tapAt(point.x, point.y);
+	}
 	async function zoomedShot(way: string, name: string) {
+		const stays = folds(way, name) && ['metro', 'mahallas', 'dostlar'].includes(name);
+		const rowY = () => p.page.$eval('[data-fold-keep]', (el) => el.getBoundingClientRect().y);
+		const restY = stays ? await rowY() : 0;
 		await zoomIn();
 		if (!(await zoomed())) fail(`${way} ${name}: the map did not zoom in`);
 		await sleep(300); // the panel's slide
@@ -4164,6 +4176,27 @@ async function wide(browser: Browser, view: View, dir: string) {
 		if (s.folded !== folds(way, name))
 			fail(`${way} ${name}: zoomed in, the panel is ${s.folded ? '' : 'not '}folded`);
 		if (s.covered) note(`${way} ${name}: ${s.covered} name(s) under a key or a panel`);
+		if (stays && Math.abs((await rowY()) - restY) > 1)
+			fail(`${name}: bottom action moved during the fold`);
+		if (s.folded) {
+			const actions: Record<string, string> = {
+				mahallas: '.actions a',
+				metro: '.actions a',
+				oyin: 'button.play',
+				dostlar: '.btn-play',
+				profil: 'a[href="/games"]'
+			};
+			const reachable = await p.page.$$eval(
+				actions[name],
+				(els) =>
+					els.length > 0 &&
+					els.every((el) => {
+						const r = el.getBoundingClientRect();
+						return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+					})
+			);
+			if (!reachable) fail(`${name}: a kept action cannot be tapped`);
+		}
 		await shot(`${way}-${name}-zoomed`);
 		return s;
 	}
@@ -4245,20 +4278,23 @@ async function wide(browser: Browser, view: View, dir: string) {
 				await shot('wide-mahallas-land-tap');
 			} else if (!view.phone) fail('zoomed in on a laptop, no land outside the frame');
 		}
-		// the folded card's peek: a tap brings the card back up, the map stays zoomed in
 		if (folds(way, 'mahallas')) {
-			const peek = await p.page.evaluate(() => {
-				const to = document.querySelector<HTMLElement>('[data-folding]')?.dataset.foldTo;
-				const r = to ? (JSON.parse(to) as { x: number; y: number; w: number; h: number }) : null;
-				return r && { x: r.x + r.w / 2, y: r.y + r.h / 2 };
-			});
-			if (!peek) fail('the folded card shows no peek row');
-			await p.tapAt(peek!.x, peek!.y);
-			await sleep(500);
-			const after = await state();
-			if (after.folded) fail('a tap on the peek left the card folded');
-			if (!(await zoomed())) fail('a tap on the peek zoomed the map out');
-			await shot('wide-mahallas-peek');
+			// KADASTR: the source follows the kept row to the lower right.
+			const gap = await p.page.evaluate(
+				() =>
+					document.querySelector('.actions')!.getBoundingClientRect().top -
+					document.querySelector('.credit')!.getBoundingClientRect().bottom
+			);
+			if (gap < 0 || gap > 36) fail(`folded credit is ${gap}px from the actions`);
+			const path = await p.page.evaluate(() => location.pathname + location.search);
+			await tapKept('.actions a.btn-primary');
+			await p.find('[data-question="1"]');
+			await tab();
+			await p.go(path);
+			await p.find('.actions');
+			await zoomIn();
+			await p.tap(await p.find('button.zoom'));
+			await p.page.waitForFunction(() => !document.querySelector('[data-folding]'));
 		}
 		// a key on the card: the page's, never the map's
 		await p.tap(await p.findText(/^mavzelar$/i));
@@ -4289,6 +4325,10 @@ async function wide(browser: Browser, view: View, dir: string) {
 			await ready();
 			await shot(`${way}-${name}-rest`);
 			await zoomedShot(way, name);
+			if (folds(way, name) && name === 'profil') {
+				await tapKept('a[href="/games"]');
+				await p.page.waitForFunction(() => location.pathname === '/games');
+			}
 		}
 	}
 	// at rest Keng is Odatiy (a breathing key aside; headless Chrome on a laptop smooths text in
@@ -4297,6 +4337,17 @@ async function wide(browser: Browser, view: View, dir: string) {
 		const d = await apart(shots[`usual-${name}-rest`], shots[`wide-${name}-rest`]);
 		if (d > (view.phone ? 0.002 : 0.01))
 			note(`${name} at rest: Keng differs from Odatiy in ${(d * 100).toFixed(2)}% of the pixels`);
+	}
+	// Starting a game changes this guest's history. Take all comparison pictures first.
+	if (view.phone) {
+		await tab();
+		await p.go('/');
+		await p.find('button.play:not(:disabled)');
+		await zoomIn();
+		if (!(await state()).folded) fail('O‘yin did not fold before playing');
+		await tapKept('button.play');
+		await p.page.waitForFunction(() => location.pathname.startsWith('/game/'));
+		await p.roundReady();
 	}
 	if (names.wide < names.usual)
 		note(`zoomed in, Keng names ${names.wide} mahallas, Odatiy ${names.usual}`);

@@ -17,7 +17,7 @@
 <svelte:window onclick={() => (langOpen = false)} />
 
 <header class="bar" class:standalone>
-	<div class="brand">
+	<div class="brand" data-map-group="brand">
 		<!-- the eight-point star: the mark of the new look -->
 		<svg viewBox="0 0 32 32" aria-hidden="true">
 			<path
@@ -36,6 +36,7 @@
 		<div class="lang">
 			<button
 				class="tool"
+				data-map-key
 				aria-haspopup="menu"
 				aria-expanded={langOpen}
 				aria-label="Til / Language / Язык"
@@ -56,7 +57,13 @@
 				</div>
 			{/if}
 		</div>
-		<button class="tool" onclick={toggleTheme} title={t('theme')} aria-label={t('theme')}>
+		<button
+			class="tool"
+			data-map-key
+			onclick={toggleTheme}
+			title={t('theme')}
+			aria-label={t('theme')}
+		>
 			<!-- what a tap brings: the moon by day, the sun by night -->
 			{#if theme.value === 'dark'}
 				<svg viewBox="0 0 24 24" aria-hidden="true"
@@ -149,6 +156,15 @@
 	}
 	.tool:hover {
 		background: color-mix(in srgb, var(--chip-bg), #fff 10%);
+	}
+	:global(html.map-wide) .tool {
+		transition:
+			background 150ms,
+			box-shadow 150ms;
+	}
+	.tool:global([data-map-on-land]) {
+		background: var(--ground-top);
+		box-shadow: 0 14px 28px var(--shade);
 	}
 	.tool svg {
 		width: 20px;

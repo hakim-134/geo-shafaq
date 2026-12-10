@@ -1,40 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { bandOf, foldPart, GAP, PAD } from './fold.js';
 
-describe('the fold', () => {
-	// O‘rganish on a 390 × 844 phone: the card from 415 to 768, its title row 485–520, the tab
-	// bar from 782
-	const card = { x: 16, y: 415, w: 358, h: 353 };
-	const title = { x: 32, y: 485, w: 326, h: 35 };
+describe('the kept row', () => {
 	const floor = 782;
-	it('takes the peek row with room round it', () => {
-		expect(bandOf(title)).toEqual({ top: 485 - PAD, bottom: 520 + PAD });
+	it('clips a learn card to its bottom actions without moving either button', () => {
+		const card = { x: 16, y: 415, w: 358, h: 353 };
+		const actions = { x: 32, y: 700, w: 326, h: 52 };
+		expect(foldPart(card, bandOf(actions), floor, true)).toEqual({
+			dy: 0,
+			cut: { top: 700 - PAD - 415, bottom: 0 },
+			shown: { x: 16, y: 700 - PAD, w: 358, h: 768 - (700 - PAD) }
+		});
 	});
-	it('slides the card down until its title row ends just above the tab bar, cut to that row', () => {
-		const { dy, cut, shown } = foldPart(card, bandOf(title), floor);
-		expect(dy).toBe(floor - GAP - (520 + PAD));
-		expect(cut).toEqual({ top: 485 - PAD - 415, bottom: 768 - (520 + PAD) });
-		expect(shown).toEqual({ x: 16, y: 485 - PAD + dy, w: 358, h: 35 + 2 * PAD });
-		expect(shown!.y + shown!.h).toBe(floor - GAP);
+	it('keeps the profile link alone and moves it above the tabs', () => {
+		const list = { x: 8, y: 470, w: 374, h: 300 };
+		const link = { x: 16, y: 544, w: 358, h: 64 };
+		const band = bandOf(link, { above: 0, below: 0 });
+		const { dy, shown } = foldPart(list, band, floor, false);
+		expect(band).toEqual({ top: 544, bottom: 608 });
+		expect(dy).toBe(floor - GAP - 608);
+		expect(shown).toEqual({ x: 8, y: floor - GAP - 64, w: 374, h: 64 });
 	});
-	it('hides a part wholly under the peek row (O‘yin’s key under its place row)', () => {
+	it('hides the place picker above the play key completely', () => {
 		const place = { x: 16, y: 430, w: 358, h: 86 };
-		const key = { x: 16, y: 600, w: 358, h: 64 };
-		const band = bandOf(place);
-		const { dy, cut, shown } = foldPart(key, band, floor);
-		expect(dy).toBe(floor - GAP - band.bottom);
-		expect(cut.top + cut.bottom).toBe(key.h);
-		expect(shown).toBeUndefined();
-	});
-	it('does not move a panel whose first row is already at the bottom', () => {
-		const low = { x: 16, y: 700, w: 358, h: 60 };
-		expect(foldPart(low, bandOf(low), floor).dy).toBe(0);
-	});
-});
-
-describe('the room round the peek row', () => {
-	it('keeps a menu row’s band to the row where the next row touches it', () => {
-		const row = { x: 16, y: 520, w: 358, h: 64 };
-		expect(bandOf(row, { above: 30, below: 0 })).toEqual({ top: 520 - PAD, bottom: 584 });
+		const play = { x: 16, y: 600, w: 358, h: 64 };
+		expect(foldPart(place, bandOf(play), floor, false).shown).toBeUndefined();
 	});
 });

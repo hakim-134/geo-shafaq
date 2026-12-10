@@ -105,7 +105,7 @@
 
 	<main class="me">
 		{#if profile && me}
-			<section class="who">
+			<section class="who" data-map-group="profile">
 				<a
 					class="face"
 					class:justSaved
@@ -137,7 +137,7 @@
 
 			<!-- the big picture: the player's own Tashkent; a tap on a district shows its streets -->
 			<section class="my-map">
-				<header class="map-title">
+				<header class="map-title" data-map-group="profile">
 					{#if !profile.stats.games}<span class="kick-tag">{t('startHere')}</span>{/if}
 					<h2 class="d float">{t('yourTashkent')}</h2>
 					{#if profile.stats.games}
@@ -164,7 +164,7 @@
 				</div>
 			</section>
 
-			<!-- data-fold: the wide map, zoomed in on a phone, folds the list to its first row -->
+			<!-- data-fold: the wide map, zoomed in on a phone, keeps the games link -->
 			<div class="details page-scroll" data-fold>
 				<!-- up to three numbers: one at 0 has no cell, none at all before the first game -->
 				{#if profile.stats.games || profile.stats.best || profile.stats.perfect}
@@ -198,6 +198,7 @@
 					{/if}
 					<MenuRow
 						href="/games"
+						data-fold-keep
 						label={t('myGames')}
 						fact={profile.stats.games ? t('nGames', { n: profile.stats.games }) : ''}
 					>

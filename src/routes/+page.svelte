@@ -203,9 +203,9 @@
 <div class="map-page home">
 	<GameBar />
 
-	<!-- data-fold: the wide map, zoomed in on a phone, folds what is under the map to its first row -->
-	<main class="grid" data-fold>
-		<p class="greet">
+	<!-- data-fold: the wide map, zoomed in on a phone, keeps the play key -->
+	<main class="grid" data-fold data-map-column>
+		<p class="greet" data-map-group="greeting">
 			{t(greeting())}{#if me}, <b>{me.user.name}</b>{:else}!{/if}
 		</p>
 
@@ -306,6 +306,7 @@
 		<!-- THE key -->
 		<div class="go">
 			<button
+				data-fold-keep
 				class="btn btn-primary play"
 				class:breathe={newPlayer && !busy}
 				disabled={!canPlay}

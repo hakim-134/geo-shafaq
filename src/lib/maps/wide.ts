@@ -1,15 +1,11 @@
-// The wide map (P1209 2.1, a try): zoomed in, the map runs past its box to the screen's own
-// edges, under the page; text and buttons float on it, the land fading out round each. These
-// are its pure helpers (rects, the frame's maths, the fog's mask) and the walk that finds the page's
-// text and buttons.
+// The wide atlas uses screen-space boxes for label clearance and the tiles under bare UI.
 import type { Rect } from './names.js';
 
 type Point = { x: number; y: number };
-/** A box on the screen and its corners' radius (a round key's blot is round too). */
-export type Box = Rect & { r?: number };
+export type GroundTile = Rect & { key?: Element };
 
-/** The soft margin round text and buttons where the land fades out. */
-export const MARGIN = 12;
+/** Breathing room between a map label and the page's UI. */
+export const MARGIN = 4;
 /** Wrappers a tap passes through, so the map under them gets it (pointer-events: none). */
 export const THROUGH = 'data-map-through';
 
@@ -45,9 +41,9 @@ export function clip<T extends Rect>(r: T, to: Rect): T | undefined {
 /**
  * The UI's boxes as few rects: empty ones and those inside another go; two that touch become
  * one when the box round both covers little more than they do (a paragraph's lines, a row of
- * keys), so the fog's mask and the names' obstacles stay short and never grow into a big block.
+ * keys), so the names' obstacles stay short and never grow into a big block.
  */
-export function uiUnion(rects: Box[], slack = 1.15): Box[] {
+export function uiUnion(rects: Rect[], slack = 1.15): Rect[] {
 	const out = rects.filter((r) => r.w > 0 && r.h > 0);
 	const joins = (a: Rect, b: Rect) => {
 		if (!meet(a, b)) return false;
@@ -59,13 +55,7 @@ export function uiUnion(rects: Box[], slack = 1.15): Box[] {
 		for (let i = 0; i < out.length; i++)
 			for (let j = i + 1; j < out.length;)
 				if (joins(out[i], out[j])) {
-					const a = out[i],
-						b = out[j],
-						both: Box = bound(a, b);
-					// a card keeps its round corners round the key inside it; two lines have none
-					const holder = [a, b].find((o) => area(o) === area(both));
-					if (holder?.r || (a.r && b.r)) both.r = holder?.r ?? Math.min(a.r!, b.r!);
-					out[i] = both;
+					out[i] = bound(out[i], out[j]);
 					out.splice(j, 1);
 					joined = true;
 				} else j++;
@@ -92,26 +82,21 @@ export function clampAxis(value: number, middles: number[], start: number, end: 
 	);
 }
 
-/**
- * The fog's mask over the whole screen: a soft blot round each of the page's text and keys, fading
- * out over the margin (no hard cut, no rectangle edges), as an image for CSS `mask-image`. The fog
- * is the ground itself, so where it lies the land seems to fade out.
- */
-export function fogMask(rects: Box[], w: number, h: number, margin = MARGIN): string {
-	const core = Math.round(margin * 0.6),
-		blur = margin / 3;
-	const blots = rects
-		.map((r) => {
-			const b = inflate(r, core),
-				rx = Math.min((r.r ?? 0) + core, Math.min(b.w, b.h) / 2);
-			return `<rect x="${b.x.toFixed(1)}" y="${b.y.toFixed(1)}" width="${b.w.toFixed(1)}" height="${b.h.toFixed(1)}" rx="${+rx.toFixed(1)}"/>`;
-		})
-		.join('');
-	const svg =
-		`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
-		`<filter id="f" filterUnits="userSpaceOnUse" x="-40" y="-40" width="${w + 80}" height="${h + 80}"><feGaussianBlur stdDeviation="${blur}"/></filter>` +
-		`<g filter="url(#f)">${blots}</g></svg>`;
-	return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+/** Join neighbouring pieces of bare UI, including chains of three or more. */
+export function mergeTiles(rects: Rect[], gap = 16): Rect[] {
+	const groups: Rect[] = [];
+	for (const rect of rects) {
+		if (!rect.w || !rect.h) continue;
+		let tile = rect;
+		for (let i = 0; i < groups.length;) {
+			if (meet(inflate(tile, gap), groups[i])) {
+				tile = bound(tile, groups.splice(i, 1)[0]);
+				i = 0;
+			} else i++;
+		}
+		groups.push(tile);
+	}
+	return groups;
 }
 
 // ---------- the page's text and buttons (the DOM) ----------
@@ -154,12 +139,7 @@ function painted(s: CSSStyleDeclaration) {
 		)
 	);
 }
-const box = (r: DOMRect): Box => ({ x: r.left, y: r.top, w: r.width, h: r.height });
-function radius(s: CSSStyleDeclaration, r: Box) {
-	const v = s.borderTopLeftRadius;
-	const px = v.endsWith('%') ? (parseFloat(v) / 100) * Math.min(r.w, r.h) : parseFloat(v);
-	return Math.min(px || 0, Math.min(r.w, r.h) / 2);
-}
+const box = (r: DOMRect): Rect => ({ x: r.left, y: r.top, w: r.width, h: r.height });
 const scrolls = (el: Element, s: CSSStyleDeclaration) =>
 	(/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1) ||
 	(/(auto|scroll)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1);
@@ -178,42 +158,50 @@ export function inScrollingPage(el: Element) {
  * THROUGH, so a tap there reaches the map under the page. `own` (the map's own box) is walked
  * for THROUGH only: the map places its own keys and caption itself.
  */
-export function pageUI(roots: Element[], screen: Rect, own?: Element): Box[] {
-	const rects: Box[] = [];
+export function pageUI(roots: Element[], screen: Rect, own?: Element) {
+	const rects: Rect[] = [];
+	const keys: GroundTile[] = [],
+		bare: Rect[] = [];
+	// Semantic groups can include painted children (a face or a tag). Bound their visible
+	// contents so a grid cell stretching to the edge does not make an empty slab.
+	const groups = new Map<Element, Rect>();
+	const column = screen.w > 960 ? own?.closest('[data-map-column]') : undefined;
 	const range = document.createRange();
 	function mark(el: Element, through: boolean) {
 		if (el.hasAttribute(THROUGH) !== through) el.toggleAttribute(THROUGH, through);
 	}
-	function walk(el: Element, to: Rect, mine: boolean, unseen: boolean) {
+	function walk(el: Element, to: Rect, mine: boolean, unseen: boolean, group?: Element) {
 		if (SKIP.has(el.tagName)) return;
 		const s = getComputedStyle(el);
 		if (s.display === 'none') return;
 		const hidden = unseen || s.opacity === '0';
 		const seen = !hidden && s.visibility !== 'hidden';
-		const add = (r: Box) => {
-			const c = seen && !mine && clip(r, to);
-			if (c) rects.push(c);
+		if (!group && el.hasAttribute('data-map-group')) group = el;
+		const add = (r: Rect, plain = false, limit = to) => {
+			const c = seen && !mine && clip(r, limit);
+			if (!c) return;
+			rects.push(c);
+			if (group) {
+				const previous = groups.get(group);
+				groups.set(group, previous ? bound(previous, c) : c);
+			} else if (el.hasAttribute('data-map-key')) keys.push({ ...c, key: el });
+			else if (plain) bare.push(c);
 		};
 		// a folding part of a panel (fold.ts): the box it is sliding to, or back from
 		const folding = el instanceof HTMLElement && el.hasAttribute('data-folding');
-		if (
-			folding ||
-			el.matches(INTERACTIVE) ||
-			GRAPHIC.has(el.tagName) ||
-			(s.display !== 'contents' && painted(s)) ||
-			scrolls(el, s)
-		) {
+		const body = s.display !== 'contents' && painted(s);
+		if (folding || el.matches(INTERACTIVE) || GRAPHIC.has(el.tagName) || body || scrolls(el, s)) {
 			mark(el, false);
 			for (const inner of el.querySelectorAll(`[${THROUGH}]`)) inner.removeAttribute(THROUGH);
 			if (folding) {
 				const at = document.documentElement.classList.contains('map-folded')
 					? el.dataset.foldTo
 					: el.dataset.foldFrom;
-				if (at) add(JSON.parse(at) as Box);
+				if (at) add(JSON.parse(at) as Rect);
 				return;
 			}
 			const b = box(el.getBoundingClientRect());
-			add({ ...b, r: radius(s, b) });
+			add(b, !body && !scrolls(el, s));
 			return;
 		}
 		// a wrapper: taps pass through it to the map (unless the page lets them through already);
@@ -229,15 +217,27 @@ export function pageUI(roots: Element[], screen: Rect, own?: Element): Box[] {
 		for (const node of el.childNodes) {
 			if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue;
 			range.selectNodeContents(node);
-			for (const line of range.getClientRects()) {
-				const c = seen && !mine && clip(box(line), inner);
-				if (c) rects.push(c);
-			}
+			for (const line of range.getClientRects()) add(box(line), true, inner);
 		}
-		for (const child of el.children) walk(child, inner, mine || child === own, hidden);
+		for (const child of el.children) {
+			const inColumn =
+				el === column && !child.contains(own ?? null) && !child.matches('[role="dialog"]');
+			walk(child, inner, mine || child === own, hidden, inColumn ? el : group);
+		}
 	}
 	for (const root of roots) walk(root, screen, root === own, false);
-	return uiUnion(rects);
+	const families = new Map<string, Rect[]>();
+	for (const [el, r] of groups) {
+		const family = el.getAttribute('data-map-group') ?? 'column';
+		const pieces = families.get(family) ?? [];
+		pieces.push(r);
+		families.set(family, pieces);
+	}
+	const tiles = [
+		...mergeTiles(bare),
+		...[...families.values()].flatMap((rs) => mergeTiles(rs))
+	].map((r) => inflate(r, 6));
+	return { obstacles: uiUnion(rects), tiles: [...tiles, ...keys] };
 }
 
 /** Every wrapper back to taking its own taps (the wide map is off or gone). */
