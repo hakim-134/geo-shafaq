@@ -100,3 +100,7 @@ to keep playing, real numbers only.
   `npm run format` on the whole repo; other files' formatting is not your task.
 - You can't play the game in a browser here; Claude does that after you. Say in your reply
   what Claude should try on the phone to see your change.
+- **The wide map (branch `cld20261209_wide`, a try):** in Keng the map (`Atlas.svelte`, `maps/wide.ts`,
+  `maps/fold.ts`) draws under the whole page. A new panel under a map gets `data-fold` and its
+  main row `data-fold-keep`; bare text that belongs together gets one `data-map-group`. Odatiy
+  must stay today's code path, and Keng at rest pixel-identical to it.
